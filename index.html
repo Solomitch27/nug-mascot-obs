@@ -576,29 +576,14 @@
       }
 
       function applyFaceMotion(now) {
-        const smoothing = settings.smoothing;
-        const amount = clamp(1 - smoothing, 0.035, 0.65);
-
-        currentPose.pitch = lerp(currentPose.pitch, targetPose.pitch, amount);
-        currentPose.yaw = lerp(currentPose.yaw, targetPose.yaw, amount);
-        currentPose.roll = lerp(currentPose.roll, targetPose.roll, amount);
-        currentPose.x = lerp(currentPose.x, targetPose.x, amount);
-        currentPose.y = lerp(currentPose.y, targetPose.y, amount);
-
-        const targetVoice = measureVoice();
-        smoothedVoice += (targetVoice - smoothedVoice) * (targetVoice > smoothedVoice ? 0.32 : 0.12);
-        const time = now / 1000;
-        const idleFloat = Math.sin(time * 1.65) * 1.4;
-        const bounce = smoothedVoice * 8.5;
-        const tilt = smoothedVoice * 0.85;
-
-        artwork.style.transform =
-          "translate3d(" + (currentPose.x).toFixed(2) + "px, " +
-          (currentPose.y - idleFloat - bounce).toFixed(2) + "px, 0) " +
-          "rotateX(" + currentPose.pitch.toFixed(2) + "deg) " +
-          "rotateY(" + currentPose.yaw.toFixed(2) + "deg) " +
-          "rotateZ(" + (currentPose.roll + tilt).toFixed(2) + "deg) " +
-          "scale(" + (1 + smoothedVoice * 0.006).toFixed(4) + ")";
+        const targetVoice=measureVoice();
+        smoothedVoice += (targetVoice-smoothedVoice)*(targetVoice>smoothedVoice?0.32:0.12);
+        const amount=clamp(1-settings.smoothing,0.035,0.65);
+        currentPose.pitch=lerp(currentPose.pitch,targetPose.pitch,amount);
+        currentPose.yaw=lerp(currentPose.yaw,targetPose.yaw,amount);
+        currentPose.roll=lerp(currentPose.roll,targetPose.roll,amount);
+        currentPose.x=lerp(currentPose.x,targetPose.x,amount);
+        currentPose.y=lerp(currentPose.y,targetPose.y,amount);
       }
 
       function trackVideoFrame(now) {
