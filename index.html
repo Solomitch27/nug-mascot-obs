@@ -146,6 +146,15 @@
       pointer-events: auto;
     }
     body.panel-collapsed #panel-popout { display: inline-flex; align-items:center; justify-content:center; }
+    body.main-mascot-window #calibration-panel { display:none !important; }
+    body.main-mascot-window #panel-popout {
+      display:inline-flex; align-items:center; justify-content:center;
+      width:auto; min-width:0; height:38px; padding:0 14px;
+      border-radius:999px; letter-spacing:0;
+      font:700 12px/1.1 Inter,ui-sans-serif,system-ui,sans-serif;
+    }
+    body.controls-popup-open #panel-popout,
+    body.obs-mode #panel-popout { display:none !important; }
     #panel-popout:hover { border-color:#8dffb1; color:#fff; transform:translateY(-1px); }
 
 
@@ -349,7 +358,7 @@
       <div style="display:flex;gap:8px;align-items:center"><button id="copy-obs-link" type="button">Copy OBS Link</button><button id="reset-settings" type="button">Reset</button></div>
     </div>
   </section>
-  <button id="panel-popout" type="button" aria-label="Open settings panel" aria-expanded="false">&gt;&lt;</button>
+  <button id="panel-popout" type="button" aria-label="Pop Out Controls" aria-expanded="false">Pop Out Controls ↗</button>
 
   <script>
     (function () {
@@ -426,9 +435,16 @@
       const forceCleanPanel = queryParams.get("obs") === "1" || queryParams.get("clean") === "1";
       const panelToggle = document.getElementById("panel-toggle");
       const panelPopout = document.getElementById("panel-popout");
+      const calibrationPanel = document.getElementById("calibration-panel");
+      const CONTROL_SYNC_KEY = "solo_nug_controls_state_v1";
+      let controlsChannel = null, controlsPopupChannel = null, controlsPopup = null, controlsPopupMonitor = null;
+      let controlMessageCounter = 0;
+      const processedControlMessages = new Set();
       let savedPanelState = null;
       try { savedPanelState = localStorage.getItem(PANEL_STATE_KEY); } catch (_) {}
       let panelCollapsed = forceCleanPanel || savedPanelState === "1" || (savedPanelState !== "0" && !setupMode);
+      body.classList.add("main-mascot-window");
+      body.classList.toggle("obs-mode", queryParams.get("obs") === "1");
 
       const controls = {
         mouthX: document.getElementById("mouth-x"),
@@ -594,6 +610,160 @@
         outputs.micBounce.textContent = settings.micBounce.toFixed(2) + "×";
       }
 
+
+      function controlMessage(type,extra) {
+        controlMessageCounter++;
+        return Object.assign({type:type,id:"main-"+Date.now()+"-"+controlMessageCounter,
+          settings:Object.assign({},settings),activeOutfit:activeOutfit},extra||{});
+      }
+      function publishControlState() {
+        const msg=controlMessage("state",{statusText:status.textContent,statusClass:status.className,bridgeText:bridgeStatus.textContent});
+        try { localStorage.setItem(CONTROL_SYNC_KEY,JSON.stringify(msg)); } catch(_) {}
+        if(controlsChannel) { try { controlsChannel.postMessage(msg); } catch(_) {} }
+      }
+      function updatePopupControls(doc,msg) {
+        if(!doc || !msg || msg.type!=="state" || !msg.settings) return;
+        const v=msg.settings;
+        const map={"mouth-x":"mouthX","mouth-y":"mouthY","mouth-zoom":"mouthZoom","mouth-tracking-sensitivity":"mouthTrackingSensitivity",
+          "mouth-style":"mouthStyle","eye-style":"eyeStyle","eye-x":"eyeX","eye-y":"eyeY","eye-size":"eyeSize",
+          "head-sensitivity":"headSensitivity","smoothing":"smoothing","mic-bounce":"micBounce",
+          "outfit-auto-reset":"outfitAutoReset","kick-channel":"kickChannel","connect-live-bridge":"liveBridgeConnected","show-debug-cam":"showDebugCam"};
+        Object.keys(map).forEach(function(id){
+          const el=doc.getElementById(id),key=map[id]; if(!el || !(key in v)) return;
+          if(el.type==="checkbox") el.checked=!!v[key]; else el.value=String(v[key]);
+        });
+        const fmt={
+          "mouth-x-value":()=>Number(v.mouthX).toFixed(1)+"%","mouth-y-value":()=>Number(v.mouthY).toFixed(1)+"%",
+          "mouth-zoom-value":()=>Number(v.mouthZoom).toFixed(2)+"×","mouth-tracking-sensitivity-value":()=>Number(v.mouthTrackingSensitivity).toFixed(2)+"×",
+          "eye-x-value":()=>Number(v.eyeX).toFixed(1)+"%","eye-y-value":()=>Number(v.eyeY).toFixed(1)+"%",
+          "eye-size-value":()=>Number(v.eyeSize).toFixed(2)+"×","head-sensitivity-value":()=>Number(v.headSensitivity).toFixed(2)+"×",
+          "smoothing-value":()=>Number(v.smoothing).toFixed(2),"mic-bounce-value":()=>Number(v.micBounce).toFixed(2)+"×",
+          "outfit-auto-reset-value":()=>Number(v.outfitAutoReset)===0?"Permanent":Number(v.outfitAutoReset)+"s"};
+        Object.keys(fmt).forEach(function(id){const el=doc.getElementById(id);if(el)el.textContent=fmt[id]();});
+        doc.querySelectorAll("[data-outfit]").forEach(function(btn){btn.setAttribute("aria-pressed",String(btn.dataset.outfit===msg.activeOutfit));});
+        const st=doc.getElementById("status"),bridge=doc.getElementById("outfit-bridge-status");
+        if(st){st.textContent=msg.statusText||"Controls connected";st.className=msg.statusClass||"good";}
+        if(bridge)bridge.textContent=msg.bridgeText||"Controls synchronized.";
+      }
+      function refreshBridgeStatus() {
+        bridgeStatus.textContent=settings.liveBridgeConnected
+          ?"Relay listener enabled for #"+settings.kickChannel+" · waiting for CJO events."
+          :"Live relay listener paused · local outfit buttons still work.";
+      }
+      function applyPopupSetting(key,value) {
+        if(!(key in DEFAULTS)) return;
+        if(key==="eyeStyle"||key==="mouthStyle") settings[key]=String(value);
+        else if(key==="kickChannel") settings[key]=String(value||"solomitch27").trim().replace(/^@/,"").toLowerCase().slice(0,40)||"solomitch27";
+        else if(key==="showDebugCam"||key==="liveBridgeConnected") settings[key]=Boolean(value);
+        else settings[key]=Number(value);
+        if(key==="mouthX")settings[key]=clamp(settings[key],42,59);
+        if(key==="mouthY")settings[key]=clamp(settings[key],55,68);
+        if(key==="mouthZoom")settings[key]=clamp(settings[key],0.65,5);
+        if(key==="mouthTrackingSensitivity")settings[key]=clamp(settings[key],0.25,2);
+        if(key==="eyeX")settings[key]=clamp(settings[key],40,61);
+        if(key==="eyeY")settings[key]=clamp(settings[key],35,53);
+        if(key==="eyeSize")settings[key]=clamp(settings[key],0.5,1.8);
+        if(key==="headSensitivity")settings[key]=clamp(settings[key],0.35,2);
+        if(key==="smoothing")settings[key]=clamp(settings[key],0.35,0.95);
+        if(key==="micBounce")settings[key]=clamp(settings[key],0,2.5);
+        if(key==="outfitAutoReset")settings[key]=clamp(settings[key]||0,0,3600);
+        if(key==="showDebugCam")body.classList.toggle("show-debug-cam",settings.showDebugCam);
+        if(key==="kickChannel"||key==="liveBridgeConnected")refreshBridgeStatus();
+        saveSettings(); syncControls(); applyMouthLayout(); publishControlState();
+      }
+      function handlePopupMessage(msg) {
+        if(!msg||!msg.id||msg.type==="state"||processedControlMessages.has(msg.id))return;
+        processedControlMessages.add(msg.id);
+        if(processedControlMessages.size>100)processedControlMessages.delete(processedControlMessages.values().next().value);
+        if(msg.type==="setting") applyPopupSetting(msg.key,msg.value);
+        else if(msg.type==="outfit") setNugOutfit(msg.presetKey,"Pop-out Controls");
+        else if(msg.type==="reset") {
+          window.clearTimeout(outfitResetHandle); activeOutfit="default"; applyOutfitLayers("default");
+          settings=Object.assign({},DEFAULTS); body.classList.toggle("show-debug-cam",settings.showDebugCam);
+          saveSettings(); syncControls(); applyMouthLayout();
+          bridgeStatus.textContent="Settings reset · local outfit presets ready."; publishControlState();
+        } else if(msg.type==="copy") {
+          const url=new URL(window.location.href);url.search="";url.hash="";
+          url.searchParams.set("cfg",encodeURIComponent(JSON.stringify(settings)));
+          navigator.clipboard.writeText(url.toString()).then(
+            ()=>setStatus("OBS link copied · saved settings included","good"),
+            ()=>setStatus("Clipboard blocked · URL: "+url.toString(),"warn")
+          );
+        }
+      }
+      function initializeControlsChannel() {
+        if(typeof BroadcastChannel==="function") {
+          try { controlsChannel=new BroadcastChannel("solo_nug_controls");
+            controlsChannel.addEventListener("message",e=>handlePopupMessage(e.data)); } catch(_) {}
+        }
+        window.addEventListener("storage",function(e){
+          if(e.key===CONTROL_SYNC_KEY&&e.newValue){try{handlePopupMessage(JSON.parse(e.newValue));}catch(_){}}
+        });
+      }
+      function restorePopoutLauncher() {
+        body.classList.remove("controls-popup-open");
+        if(controlsPopupMonitor){clearInterval(controlsPopupMonitor);controlsPopupMonitor=null;}
+        if(controlsPopupChannel){try{controlsPopupChannel.close();}catch(_){}controlsPopupChannel=null;}
+        controlsPopup=null;
+      }
+      function openControlsPopup() {
+        if(queryParams.get("obs")==="1")return;
+        if(controlsPopup&&!controlsPopup.closed){controlsPopup.focus();publishControlState();return;}
+        const pop=window.open("","SoloNugControls","width=420,height=780,resizable=yes,scrollbars=yes");
+        if(!pop){setStatus("Pop-up blocked · allow pop-ups for this site","warn");return;}
+        controlsPopup=pop;body.classList.add("controls-popup-open");
+        const doc=pop.document;doc.open();
+        doc.write("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Solo Nug Controls</title></head><body class='setup-mode panel-open'></body></html>");
+        doc.close();
+        const style=doc.createElement("style");
+        style.textContent=document.querySelector("style").textContent+[
+          "html,body{width:100%;height:100%;margin:0;background:#101116!important;overflow:hidden;}",
+          "body{display:block;padding:12px;}",
+          "#calibration-panel{position:relative!important;left:auto!important;bottom:auto!important;width:100%!important;max-height:calc(100vh - 24px)!important;padding:42px 14px 14px!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;transform:none!important;overflow-y:auto!important;}",
+          "#panel-toggle{display:none!important;}.panel-heading{padding-right:0!important;}#outfit-toast{display:none!important;}"
+        ].join("\n");
+        doc.head.appendChild(style);
+        const panel=calibrationPanel.cloneNode(true);
+        const inner=panel.querySelector("#panel-toggle");if(inner)inner.remove();
+        doc.body.appendChild(panel);
+        updatePopupControls(doc,{type:"state",settings:Object.assign({},settings),activeOutfit:activeOutfit,
+          statusText:status.textContent,statusClass:status.className,bridgeText:bridgeStatus.textContent});
+        try {
+          if(typeof pop.BroadcastChannel==="function"){
+            controlsPopupChannel=new pop.BroadcastChannel("solo_nug_controls");
+            controlsPopupChannel.addEventListener("message",e=>updatePopupControls(doc,e.data));
+          }
+        }catch(_){}
+        pop.addEventListener("storage",function(e){
+          if(e.key===CONTROL_SYNC_KEY&&e.newValue){try{updatePopupControls(doc,JSON.parse(e.newValue));}catch(_){}}
+        });
+        function send(type,extra){
+          controlMessageCounter++;
+          const msg=Object.assign({type:type,id:"popup-"+Date.now()+"-"+controlMessageCounter},extra||{});
+          try{pop.localStorage.setItem(CONTROL_SYNC_KEY,JSON.stringify(msg));}catch(_){}
+          if(controlsPopupChannel){try{controlsPopupChannel.postMessage(msg);}catch(_){}}
+        }
+        const map={"mouth-x":"mouthX","mouth-y":"mouthY","mouth-zoom":"mouthZoom","mouth-tracking-sensitivity":"mouthTrackingSensitivity",
+          "mouth-style":"mouthStyle","eye-style":"eyeStyle","eye-x":"eyeX","eye-y":"eyeY","eye-size":"eyeSize",
+          "head-sensitivity":"headSensitivity","smoothing":"smoothing","mic-bounce":"micBounce",
+          "outfit-auto-reset":"outfitAutoReset","kick-channel":"kickChannel","connect-live-bridge":"liveBridgeConnected","show-debug-cam":"showDebugCam"};
+        function sendValue(el){const key=map[el.id];if(key)send("setting",{key:key,value:el.type==="checkbox"?el.checked:el.value});}
+        panel.addEventListener("input",function(e){
+          const el=e.target;if(el&&map[el.id]&&el.type!=="checkbox"&&el.tagName!=="SELECT"&&el.type!=="number"&&el.type!=="text")sendValue(el);
+        });
+        panel.addEventListener("change",function(e){const el=e.target;if(el&&map[el.id])sendValue(el);});
+        panel.addEventListener("click",function(e){
+          const outfit=e.target.closest?e.target.closest("[data-outfit]"):null;
+          if(outfit){send("outfit",{presetKey:outfit.dataset.outfit});return;}
+          const btn=e.target.closest?e.target.closest("button"):null;if(!btn)return;
+          if(btn.id==="reset-settings")send("reset");
+          else if(btn.id==="copy-obs-link")send("copy");
+        });
+        pop.addEventListener("beforeunload",restorePopoutLauncher,{once:true});
+        controlsPopupMonitor=setInterval(function(){if(!controlsPopup||controlsPopup.closed)restorePopoutLauncher();},300);
+        publishControlState();pop.focus();
+      }
+
       function paintRightCapBackgroundPatch(context, width, height) {
         if (outfitLayers.hat !== "psychedelic") return;
         context.save();
@@ -742,9 +912,7 @@
             setNugOutfit("default", "Auto Reset", { silent: false, noTimer: true });
           }, settings.outfitAutoReset * 1000);
         }
-        saveSettings();
-        syncControls();
-        drawMascotWithMouthOpening();
+        saveSettings(); syncControls(); drawMascotWithMouthOpening(); publishControlState();
         if (!opts.silent) showOutfitToast(username || "Viewer", key);
         return true;
       }
@@ -1086,8 +1254,7 @@
 
       function updateSetting(key, value) {
         settings[key] = (key === "eyeStyle" || key === "mouthStyle") ? value : Number(value);
-        saveSettings();
-        applyMouthLayout();
+        saveSettings(); applyMouthLayout(); publishControlState();
       }
 
       Object.keys(controls).forEach(function (key) {
@@ -1100,7 +1267,7 @@
         setPanelCollapsed(true, true);
       });
       panelPopout.addEventListener("click", function () {
-        setPanelCollapsed(false, true);
+        openControlsPopup();
       });
 
       outfitButtons.forEach(function (button) {
@@ -1113,7 +1280,7 @@
         settings.outfitAutoReset = value;
         outfitResetInput.value = String(value);
         outfitResetOutput.textContent = value === 0 ? "Permanent" : value + "s";
-        saveSettings();
+        saveSettings(); publishControlState();
       });
       kickChannelInput.addEventListener("change", function () {
         settings.kickChannel = kickChannelInput.value.trim().replace(/^@/,"").toLowerCase().slice(0,40) || "solomitch27";
@@ -1122,6 +1289,7 @@
         if (settings.liveBridgeConnected) {
           bridgeStatus.textContent = "Relay listener enabled for #" + settings.kickChannel + " · waiting for CJO events.";
         }
+        publishControlState();
       });
       liveBridgeToggle.addEventListener("change", function () {
         settings.liveBridgeConnected = liveBridgeToggle.checked;
@@ -1129,12 +1297,13 @@
         bridgeStatus.textContent = settings.liveBridgeConnected
           ? "Relay listener enabled for #" + settings.kickChannel + " · this toggle listens for bridged events; it does not open Kick's socket from this page."
           : "Live relay listener paused · local outfit buttons still work.";
+        publishControlState();
       });
 
       debugCamToggle.addEventListener("change", function () {
         settings.showDebugCam = debugCamToggle.checked;
         body.classList.toggle("show-debug-cam", settings.showDebugCam);
-        saveSettings();
+        saveSettings(); publishControlState();
       });
 
       document.getElementById("reset-settings").addEventListener("click", function () {
@@ -1146,12 +1315,14 @@
         syncControls();
         applyMouthLayout();
         bridgeStatus.textContent = "Settings reset · local outfit presets ready.";
+        publishControlState();
       });
       document.getElementById("copy-obs-link").addEventListener("click", async function () {
         const url = new URL(window.location.href); url.search = ""; url.hash = "";
         url.searchParams.set("cfg", encodeURIComponent(JSON.stringify(settings)));
         try { await navigator.clipboard.writeText(url.toString()); setStatus("OBS link copied · saved settings included","good"); }
         catch (_) { setStatus("Clipboard blocked · URL: " + url.toString(),"warn"); }
+        publishControlState();
       });
 
       function showCalibrationPanel() {
@@ -2029,10 +2200,12 @@
       }
 
       loadSettings();
+      initializeControlsChannel();
       activeOutfit = settings.activeOutfit || "default";
       applyOutfitLayers(activeOutfit);
-      setPanelCollapsed(panelCollapsed, false);
+      setPanelCollapsed(true, false);
       syncControls();
+      publishControlState();
       applyMouthLayout();
       initializeOutfitBroadcast();
 
