@@ -276,6 +276,11 @@
         <output id="mouth-tracking-sensitivity-value" for="mouth-tracking-sensitivity">1.00×</output>
         <input id="mouth-tracking-sensitivity" type="range" min="0.25" max="2" step="0.05" value="1" />
       </div>
+      <div class="control">
+        <label for="eye-tracking-sensitivity">Eye Tracking Sensitivity</label>
+        <output id="eye-tracking-sensitivity-value" for="eye-tracking-sensitivity">1.25×</output>
+        <input id="eye-tracking-sensitivity" type="range" min="0.50" max="2.50" step="0.05" value="1.25" />
+      </div>
       <div class="outfit-section" aria-label="Solo Nug outfit presets">
         <h3>Solo Nug Outfits</h3>
         <div class="outfit-buttons">
@@ -377,6 +382,7 @@
         mouthY: 61.5,
         mouthZoom: 1,
         mouthTrackingSensitivity: 1,
+        eyeTrackingSensitivity: 1.25,
         mouthStyle: "clean",
         eyeStyle: "none",
         eyeX: 50.6,
@@ -451,6 +457,7 @@
         mouthY: document.getElementById("mouth-y"),
         mouthZoom: document.getElementById("mouth-zoom"),
         mouthTrackingSensitivity: document.getElementById("mouth-tracking-sensitivity"),
+        eyeTrackingSensitivity: document.getElementById("eye-tracking-sensitivity"),
         mouthStyle: document.getElementById("mouth-style"),
         eyeStyle: document.getElementById("eye-style"),
         eyeX: document.getElementById("eye-x"),
@@ -465,6 +472,7 @@
         mouthY: document.getElementById("mouth-y-value"),
         mouthZoom: document.getElementById("mouth-zoom-value"),
         mouthTrackingSensitivity: document.getElementById("mouth-tracking-sensitivity-value"),
+        eyeTrackingSensitivity: document.getElementById("eye-tracking-sensitivity-value"),
         eyeX: document.getElementById("eye-x-value"),
         eyeY: document.getElementById("eye-y-value"),
         eyeSize: document.getElementById("eye-size-value"),
@@ -486,6 +494,7 @@
       let smoothedVoice = 0;
       let hideControlsTimer = null;
       let faceDetected = false;
+      let irisTrackingReady = null;
       let trackerReady = false;
       let trackerFailureShown = false;
       let lastFaceSeenAt = 0;
@@ -556,6 +565,8 @@
             (Number.isFinite(saved.zoom) ? saved.zoom : DEFAULTS.mouthZoom), 0.65, 5.0);
           settings.mouthTrackingSensitivity = clamp(Number.isFinite(saved.mouthTrackingSensitivity) ?
             saved.mouthTrackingSensitivity : DEFAULTS.mouthTrackingSensitivity, 0.25, 2);
+          settings.eyeTrackingSensitivity = clamp(Number.isFinite(saved.eyeTrackingSensitivity) ?
+            saved.eyeTrackingSensitivity : DEFAULTS.eyeTrackingSensitivity, 0.5, 2.5);
           settings.mouthStyle = ["clean","grillz","smoke","buckteeth","laugh"].includes(saved.mouthStyle) ? saved.mouthStyle : DEFAULTS.mouthStyle;
           settings.eyeStyle = ["none","googly","bloodshot","visor"].includes(saved.eyeStyle) ? saved.eyeStyle : DEFAULTS.eyeStyle;
           settings.eyeX = clamp(Number.isFinite(saved.eyeX) ? saved.eyeX : DEFAULTS.eyeX, 40, 61);
@@ -593,6 +604,7 @@
         outputs.mouthY.textContent = settings.mouthY.toFixed(1) + "%";
         outputs.mouthZoom.textContent = settings.mouthZoom.toFixed(2) + "×";
         outputs.mouthTrackingSensitivity.textContent = settings.mouthTrackingSensitivity.toFixed(2) + "×";
+        outputs.eyeTrackingSensitivity.textContent = settings.eyeTrackingSensitivity.toFixed(2) + "×";
         outputs.eyeX.textContent = settings.eyeX.toFixed(1) + "%";
         outputs.eyeY.textContent = settings.eyeY.toFixed(1) + "%";
         outputs.eyeSize.textContent = settings.eyeSize.toFixed(2) + "×";
@@ -624,7 +636,7 @@
       function updatePopupControls(doc,msg) {
         if(!doc || !msg || msg.type!=="state" || !msg.settings) return;
         const v=msg.settings;
-        const map={"mouth-x":"mouthX","mouth-y":"mouthY","mouth-zoom":"mouthZoom","mouth-tracking-sensitivity":"mouthTrackingSensitivity",
+        const map={"mouth-x":"mouthX","mouth-y":"mouthY","mouth-zoom":"mouthZoom","mouth-tracking-sensitivity":"mouthTrackingSensitivity","eye-tracking-sensitivity":"eyeTrackingSensitivity",
           "mouth-style":"mouthStyle","eye-style":"eyeStyle","eye-x":"eyeX","eye-y":"eyeY","eye-size":"eyeSize",
           "head-sensitivity":"headSensitivity","smoothing":"smoothing","mic-bounce":"micBounce",
           "outfit-auto-reset":"outfitAutoReset","kick-channel":"kickChannel","connect-live-bridge":"liveBridgeConnected","show-debug-cam":"showDebugCam"};
@@ -635,6 +647,7 @@
         const fmt={
           "mouth-x-value":()=>Number(v.mouthX).toFixed(1)+"%","mouth-y-value":()=>Number(v.mouthY).toFixed(1)+"%",
           "mouth-zoom-value":()=>Number(v.mouthZoom).toFixed(2)+"×","mouth-tracking-sensitivity-value":()=>Number(v.mouthTrackingSensitivity).toFixed(2)+"×",
+          "eye-tracking-sensitivity-value":()=>Number(v.eyeTrackingSensitivity).toFixed(2)+"×",
           "eye-x-value":()=>Number(v.eyeX).toFixed(1)+"%","eye-y-value":()=>Number(v.eyeY).toFixed(1)+"%",
           "eye-size-value":()=>Number(v.eyeSize).toFixed(2)+"×","head-sensitivity-value":()=>Number(v.headSensitivity).toFixed(2)+"×",
           "smoothing-value":()=>Number(v.smoothing).toFixed(2),"mic-bounce-value":()=>Number(v.micBounce).toFixed(2)+"×",
@@ -660,6 +673,7 @@
         if(key==="mouthY")settings[key]=clamp(settings[key],55,68);
         if(key==="mouthZoom")settings[key]=clamp(settings[key],0.65,5);
         if(key==="mouthTrackingSensitivity")settings[key]=clamp(settings[key],0.25,2);
+        if(key==="eyeTrackingSensitivity")settings[key]=clamp(settings[key],0.5,2.5);
         if(key==="eyeX")settings[key]=clamp(settings[key],40,61);
         if(key==="eyeY")settings[key]=clamp(settings[key],35,53);
         if(key==="eyeSize")settings[key]=clamp(settings[key],0.5,1.8);
@@ -743,7 +757,7 @@
           try{pop.localStorage.setItem(CONTROL_SYNC_KEY,JSON.stringify(msg));}catch(_){}
           if(controlsPopupChannel){try{controlsPopupChannel.postMessage(msg);}catch(_){}}
         }
-        const map={"mouth-x":"mouthX","mouth-y":"mouthY","mouth-zoom":"mouthZoom","mouth-tracking-sensitivity":"mouthTrackingSensitivity",
+        const map={"mouth-x":"mouthX","mouth-y":"mouthY","mouth-zoom":"mouthZoom","mouth-tracking-sensitivity":"mouthTrackingSensitivity","eye-tracking-sensitivity":"eyeTrackingSensitivity",
           "mouth-style":"mouthStyle","eye-style":"eyeStyle","eye-x":"eyeX","eye-y":"eyeY","eye-size":"eyeSize",
           "head-sensitivity":"headSensitivity","smoothing":"smoothing","mic-bounce":"micBounce",
           "outfit-auto-reset":"outfitAutoReset","kick-channel":"kickChannel","connect-live-bridge":"liveBridgeConnected","show-debug-cam":"showDebugCam"};
@@ -1408,31 +1422,28 @@
         const mouthWidthRatio = distance2D(mouthLeft, mouthRight) / faceWidth;
         const mouthOpenRatio = distance2D(upperLip, lowerLip) / faceWidth;
 
-        const eyeMetrics = function (leftCorner, rightCorner, upperA, upperB, lowerA, lowerB, irisIndex) {
+        const eyeMetrics = function (leftCorner, rightCorner, upperLidIndex, lowerLidIndex, irisIndex) {
           const a = landmarks[leftCorner], b = landmarks[rightCorner];
           const width = Math.max(0.0001, distance2D(a, b));
-          const upperY = (landmarks[upperA].y + landmarks[upperB].y) / 2;
-          const lowerY = (landmarks[lowerA].y + landmarks[lowerB].y) / 2;
-          const eyeHeight = Math.max(0.002, Math.abs(lowerY - upperY));
+          const upperLid = landmarks[upperLidIndex];
+          const lowerLid = landmarks[lowerLidIndex];
+          const eyeHeight = Math.max(0.002, Math.abs(lowerLid.y - upperLid.y));
           const eyeCenterX = (a.x + b.x) / 2;
-          const eyeCenterY = (upperY + lowerY) / 2;
-          const ear = eyeHeight / width;
-          const blink = clamp((0.19 - ear) / 0.12, 0, 1);
+          const eyeCenterY = (upperLid.y + lowerLid.y) / 2;
+          const blink = clamp((0.19 - eyeHeight / width) / 0.12, 0, 1);
           let gazeX = 0, gazeY = 0;
-
-          // Face Landmarker returns iris centers at 468 (image-left eye)
-          // and 473 (image-right eye). Each eye is measured independently.
-          if (landmarks.length >= 478 && landmarks[irisIndex]) {
+          // Tasks Vision FaceLandmarker emits 478 landmarks; 468/473 are iris centers.
+          if (landmarks.length >= 478 && landmarks[468] && landmarks[473] && landmarks[irisIndex]) {
             const iris = landmarks[irisIndex];
             gazeX = clamp((iris.x - eyeCenterX) / (width * 0.27), -1, 1);
             gazeY = clamp((iris.y - eyeCenterY) / (eyeHeight * 0.58), -1, 1);
           }
           return { gazeX:gazeX, gazeY:gazeY, blink:blink };
         };
+        const leftEye = eyeMetrics(33, 133, 159, 145, 468);
+        const rightEye = eyeMetrics(362, 263, 386, 374, 473);
 
-        const leftEye = eyeMetrics(33, 133, 159, 158, 145, 153, 468);
-        const rightEye = eyeMetrics(362, 263, 386, 385, 374, 380, 473);
-        const gazeX = (leftEye.gazeX + rightEye.gazeX) / 2;
+              const gazeX = (leftEye.gazeX + rightEye.gazeX) / 2;
         const gazeY = (leftEye.gazeY + rightEye.gazeY) / 2;
         const blink = Math.max(leftEye.blink, rightEye.blink);
 
@@ -1489,12 +1500,17 @@
             const result = faceLandmarker.detectForVideo(webcam, timestamp);
             if (result.faceLandmarks && result.faceLandmarks.length) {
               const landmarks = result.faceLandmarks[0];
+              const irisReady = landmarks.length >= 478 && !!landmarks[468] && !!landmarks[473];
               Object.assign(targetPose, getLandmarkPose(landmarks, result.facialTransformationMatrixes));
               Object.assign(targetFaceMetrics, getFacialExpressionMetrics(landmarks));
               lastFaceSeenAt = now;
-              if (!faceDetected) {
+              if (!faceDetected || irisTrackingReady !== irisReady) {
                 faceDetected = true;
-                setStatus("Face tracking active · cartoon animation only", "good");
+                irisTrackingReady = irisReady;
+                setStatus(irisReady
+                  ? "Face + iris tracking active · 478 landmarks"
+                  : "Face tracking active · iris landmarks unavailable",
+                  irisReady ? "good" : "warn");
               }
             } else {
               faceDetected = false;
@@ -1979,8 +1995,11 @@
         const rx = w * 0.043 * size, ry = h * 0.027 * size;
         const spacing = w * 0.112 * size;
         const pulse = clamp(0.5 + 0.5 * Math.sin(now * 0.006) + smoothedVoice * 0.7, 0, 1);
-        const leftGazeX = currentFaceMetrics.leftGazeX, leftGazeY = currentFaceMetrics.leftGazeY;
-        const rightGazeX = currentFaceMetrics.rightGazeX, rightGazeY = currentFaceMetrics.rightGazeY;
+        const gazeSensitivity = settings.eyeTrackingSensitivity;
+        const leftGazeX = clamp(currentFaceMetrics.leftGazeX * gazeSensitivity, -1, 1);
+        const leftGazeY = clamp(currentFaceMetrics.leftGazeY * gazeSensitivity, -1, 1);
+        const rightGazeX = clamp(currentFaceMetrics.rightGazeX * gazeSensitivity, -1, 1);
+        const rightGazeY = clamp(currentFaceMetrics.rightGazeY * gazeSensitivity, -1, 1);
         const leftBlink = currentFaceMetrics.leftBlink, rightBlink = currentFaceMetrics.rightBlink;
 
         if (style === "visor") {
@@ -2084,6 +2103,9 @@
         );
         const vision = await visionModule.FilesetResolver.forVisionTasks(WASM_URL);
         const baseOptions = { modelAssetPath: MODEL_URL, delegate: "GPU" };
+        // Tasks Vision FaceLandmarker uses a 478-point model with iris
+        // landmarks built in. Legacy FaceMesh refineLandmarks is not a
+        // FaceLandmarkerOptions flag in this API.
         const options = {
           baseOptions: baseOptions,
           runningMode: "VIDEO",
