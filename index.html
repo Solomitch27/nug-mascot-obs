@@ -291,6 +291,7 @@
 
       let settings = Object.assign({}, DEFAULTS);
       let mascotImage = null;
+      let psychedelicHatImage = null;
       let mediaStream = null;
       let audioContext = null;
       let analyser = null;
@@ -403,6 +404,51 @@
         context.restore();
       }
 
+      function drawPsychedelicHat(width, height) {
+        if (!psychedelicHatImage || !psychedelicHatImage.complete ||
+            !psychedelicHatImage.naturalWidth) return;
+
+        // The source mascot canvas is 1024 square. This size fills the existing
+        // cap area while keeping the new cap's crown and curved brim in scale.
+        const hatWidth = width * 0.56;
+        const hatHeight = height * 0.385;
+        const hatX = (width - hatWidth) / 2;
+        const hatY = height * 0.035;
+
+        mascotContext.save();
+        mascotContext.globalCompositeOperation = "source-over";
+        mascotContext.globalAlpha = 0.985;
+        mascotContext.filter = "brightness(0.97) contrast(1.04) saturate(1.06)";
+        mascotContext.shadowColor = "rgba(12, 5, 25, 0.42)";
+        mascotContext.shadowBlur = width * 0.006;
+        mascotContext.shadowOffsetY = height * 0.003;
+        mascotContext.drawImage(psychedelicHatImage, hatX, hatY, hatWidth, hatHeight);
+        mascotContext.restore();
+
+        // Repaint only the headphone band from the original art so it remains
+        // in front of the replacement cap, following the existing arch.
+        mascotContext.save();
+        mascotContext.globalCompositeOperation = "source-over";
+        mascotContext.globalAlpha = 1;
+        mascotContext.beginPath();
+        mascotContext.moveTo(width * 0.17, height * 0.18);
+        mascotContext.bezierCurveTo(
+          width * 0.29, height * 0.035,
+          width * 0.71, height * 0.035,
+          width * 0.83, height * 0.18
+        );
+        mascotContext.lineTo(width * 0.835, height * 0.205);
+        mascotContext.bezierCurveTo(
+          width * 0.70, height * 0.105,
+          width * 0.30, height * 0.105,
+          width * 0.165, height * 0.205
+        );
+        mascotContext.closePath();
+        mascotContext.clip();
+        mascotContext.drawImage(mascotImage, 0, 0, width, height);
+        mascotContext.restore();
+      }
+
       function drawMascotWithMouthOpening() {
         if (!mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
         const width = mascotImage.naturalWidth;
@@ -417,6 +463,7 @@
         mascotContext.globalAlpha = 1;
         mascotContext.clearRect(0, 0, width, height);
         mascotContext.drawImage(mascotImage, 0, 0, width, height);
+        drawPsychedelicHat(width, height);
 
         // Remove only the compact inner mouth from the artwork. The edge
         // feathers into the original pixels instead of cutting a large oval.
@@ -873,6 +920,13 @@
       mascotImage.onload = drawMascotWithMouthOpening;
       mascotImage.onerror = function () { setStatus("Could not load nug-mascot.png","warn"); };
       mascotImage.src = "./nug-mascot.png";
+
+      psychedelicHatImage = new Image();
+      psychedelicHatImage.onload = drawMascotWithMouthOpening;
+      psychedelicHatImage.onerror = function () {
+        setStatus("Psychedelic hat asset could not load · original cap retained", "warn");
+      };
+      psychedelicHatImage.src = "./psychedelic-hat-cutout.png";
 
       window.addEventListener("pointerdown", function () {
         if (audioContext && audioContext.state === "suspended") {
