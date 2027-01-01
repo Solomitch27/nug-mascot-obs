@@ -613,64 +613,54 @@
         };
       }
 
-      function configureMouthCanvasResolution() {
-        // Keep a high-DPI backing store while matching the compact mouth aspect.
-        const dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
-        const targetWidth = Math.round(512 * dpr);
-        const targetHeight = Math.round(targetWidth / MOUTH_CROP_ASPECT);
-        if (mouthCanvas.width !== targetWidth || mouthCanvas.height !== targetHeight) {
-          mouthCanvas.width = targetWidth;
-          mouthCanvas.height = targetHeight;
-        }
-        mouthContext.imageSmoothingEnabled = true;
-        mouthContext.imageSmoothingQuality = "high";
+      function distance2D(a, b) {
+        const dx = a.x - b.x, dy = a.y - b.y;
+        return Math.sqrt(dx * dx + dy * dy);
       }
 
-      function renderMouthCrop(landmarks) {
-        if (webcam.readyState < 2 || !webcam.videoWidth || !webcam.videoHeight) return;
-        configureMouthCanvasResolution();
-        mouthContext.imageSmoothingEnabled = true;
-        mouthContext.imageSmoothingQuality = "high";
-        const width = webcam.videoWidth;
-        const height = webcam.videoHeight;
-        let centerX = width * 0.5;
-        let centerY = height * 0.55;
-        let cropWidth = width * 0.30;
+      function getFacialExpressionMetrics(landmarks) {
+        const faceWidth = Math.max(0.08, distance2D(landmarks[234], landmarks[454]));
+        const mouthLeft = landmarks[61], mouthRight = landmarks[291];
+        const upperLip = landmarks[13], lowerLip = landmarks[14];
+        const mouthCenterY = (upperLip.y + lowerLip.y) / 2;
+        const cornerY = (mouthLeft.y + mouthRight.y) / 2;
+        const mouthWidthRatio = distance2D(mouthLeft, mouthRight) / faceWidth;
+        const mouthOpenRatio = distance2D(upperLip, lowerLip) / faceWidth;
 
-        if (landmarks && landmarks.length > 291) {
-          const lipLeft = landmarks[61];
-          const lipRight = landmarks[291];
-          const upperLip = landmarks[13];
-          const lowerLip = landmarks[14];
-          const detectedCenterX = ((lipLeft.x + lipRight.x) / 2) * width;
-          const detectedCenterY = ((upperLip.y + lowerLip.y) / 2) * height;
-          const trackingAlpha = clamp(0.12 * settings.mouthTrackingSensitivity, 0.025, 0.5);
-          filteredMouthCenterX = filteredMouthCenterX === null ? detectedCenterX :
-            lerp(filteredMouthCenterX, detectedCenterX, trackingAlpha);
-          filteredMouthCenterY = filteredMouthCenterY === null ? detectedCenterY :
-            lerp(filteredMouthCenterY, detectedCenterY, trackingAlpha);
-          centerX = filteredMouthCenterX;
-          centerY = filteredMouthCenterY;
-          const lipWidth = Math.abs(lipRight.x - lipLeft.x) * width;
-          cropWidth = clamp(lipWidth * 2.35 / settings.mouthZoom, width * 0.06, width * 0.58);
-        } else {
-          cropWidth = clamp(cropWidth / settings.mouthZoom, width * 0.06, width * 0.58);
+        const eyeAspectRatio = function (leftCorner, rightCorner, upperA, upperB, lowerA, lowerB) {
+          const width = Math.max(0.0001, distance2D(landmarks[leftCorner], landmarks[rightCorner]));
+          const upper = (landmarks[upperA].y + landmarks[upperB].y) / 2;
+          const lower = (landmarks[lowerA].y + landmarks[lowerB].y) / 2;
+          return Math.abs(lower - upper) / width;
+        };
+        const leftEar = eyeAspectRatio(33, 133, 159, 158, 145, 153);
+        const rightEar = eyeAspectRatio(362, 263, 386, 385, 374, 380);
+        const ear = (leftEar + rightEar) / 2;
+        const blink = clamp((0.19 - ear) / 0.12, 0, 1);
+
+        let gazeX = 0, gazeY = 0;
+        if (landmarks.length > 477) {
+          const gazeForEye = function (irisIndex, cornerA, cornerB) {
+            const iris = landmarks[irisIndex];
+            const a = landmarks[cornerA], b = landmarks[cornerB];
+            const eyeWidth = Math.max(0.0001, distance2D(a, b));
+            const eyeCenterX = (a.x + b.x) / 2, eyeCenterY = (a.y + b.y) / 2;
+            return {
+              x: clamp((iris.x - eyeCenterX) / (eyeWidth * 0.31), -1, 1),
+              y: clamp((iris.y - eyeCenterY) / (eyeWidth * 0.30), -1, 1)
+            };
+          };
+          const gazeA = gazeForEye(468, 33, 133), gazeB = gazeForEye(473, 362, 263);
+          gazeX = (gazeA.x + gazeB.x) / 2;
+          gazeY = (gazeA.y + gazeB.y) / 2;
         }
 
-        const cropHeight = Math.min(height * 0.88, cropWidth / MOUTH_CROP_ASPECT);
-        const sx = clamp(centerX - cropWidth / 2, 0, Math.max(0, width - cropWidth));
-        const sy = clamp(centerY - cropHeight / 2, 0, Math.max(0, height - cropHeight));
-
-        mouthContext.clearRect(0, 0, mouthCanvas.width, mouthCanvas.height);
-        mouthContext.save();
-        mouthContext.translate(mouthCanvas.width, 0);
-        mouthContext.scale(-1, 1);
-        mouthContext.drawImage(
-          webcam,
-          sx, sy, cropWidth, cropHeight,
-          0, 0, mouthCanvas.width, mouthCanvas.height
-        );
-        mouthContext.restore();
+        return {
+          mouthOpen: clamp((mouthOpenRatio - 0.012) / 0.075, 0, 1),
+          mouthWidth: clamp(mouthWidthRatio / 0.37, 0.72, 1.42),
+          smile: clamp((mouthCenterY - cornerY) / (faceWidth * 0.055), -1, 1),
+          gazeX: gazeX, gazeY: gazeY, blink: blink
+        };
       }
 
       function measureVoice() {
@@ -686,53 +676,62 @@
       }
 
       function applyFaceMotion(now) {
-        const targetVoice=measureVoice();
-        smoothedVoice += (targetVoice-smoothedVoice)*(targetVoice>smoothedVoice?0.32:0.12);
-        const amount=clamp(1-settings.smoothing,0.035,0.65);
-        currentPose.pitch=lerp(currentPose.pitch,targetPose.pitch,amount);
-        currentPose.yaw=lerp(currentPose.yaw,targetPose.yaw,amount);
-        currentPose.roll=lerp(currentPose.roll,targetPose.roll,amount);
-        currentPose.x=lerp(currentPose.x,targetPose.x,amount);
-        currentPose.y=lerp(currentPose.y,targetPose.y,amount);
+        const targetVoice = measureVoice();
+        smoothedVoice += (targetVoice - smoothedVoice) * (targetVoice > smoothedVoice ? 0.32 : 0.12);
+        const amount = clamp(1 - settings.smoothing, 0.035, 0.65);
+        currentPose.pitch = lerp(currentPose.pitch, targetPose.pitch, amount);
+        currentPose.yaw = lerp(currentPose.yaw, targetPose.yaw, amount);
+        currentPose.roll = lerp(currentPose.roll, targetPose.roll, amount);
+        currentPose.x = lerp(currentPose.x, targetPose.x, amount);
+        currentPose.y = lerp(currentPose.y, targetPose.y, amount);
+
+        const mouthAmount = clamp((1 - settings.smoothing) * settings.mouthTrackingSensitivity * 0.9, 0.035, 0.55);
+        const eyeAmount = clamp((1 - settings.smoothing) * 0.9, 0.035, 0.42);
+        ["mouthOpen", "mouthWidth", "smile"].forEach(function (key) {
+          currentFaceMetrics[key] = lerp(currentFaceMetrics[key], targetFaceMetrics[key], mouthAmount);
+        });
+        ["gazeX", "gazeY", "blink"].forEach(function (key) {
+          currentFaceMetrics[key] = lerp(currentFaceMetrics[key], targetFaceMetrics[key], eyeAmount);
+        });
       }
 
       function trackVideoFrame(now) {
-        if (webcam.readyState >= 2 && webcam.videoWidth > 0 && webcam.currentTime !== lastVideoTime) {
-          lastVideoTime = webcam.currentTime;
-          let landmarks = null;
+        if (webcam.readyState < 2 || webcam.videoWidth <= 0 || webcam.currentTime === lastVideoTime) return;
+        lastVideoTime = webcam.currentTime;
 
-          if (faceLandmarker) {
-            try {
-              const timestamp = Math.max(now, lastTimestamp + 1);
-              lastTimestamp = timestamp;
-              const result = faceLandmarker.detectForVideo(webcam, timestamp);
-              if (result.faceLandmarks && result.faceLandmarks.length) {
-                landmarks = result.faceLandmarks[0];
-                Object.assign(targetPose, getLandmarkPose(landmarks, result.facialTransformationMatrixes));
-                if (!faceDetected) { faceDetected = true; setStatus("Face tracking active · camera + mic live","good"); }
-                lastFaceSeenAt = now; faceVisible = true;
-                webcamOpacity = Math.min(1, webcamOpacity + 0.28);
-                closedMouthOpacity = Math.max(0, closedMouthOpacity - 0.28);
-              } else {
-                faceDetected = false;
-                if (now - lastFaceSeenAt >= FACE_LOST_DELAY) {
-                  faceVisible = false; webcamOpacity = Math.max(0, webcamOpacity - 0.24);
-                  closedMouthOpacity = Math.min(1, closedMouthOpacity + 0.24);
-                }
-                Object.assign(targetPose,{pitch:0,yaw:0,roll:0,x:0,y:0});
-                setStatus("Camera live · move into view for face tracking","warn");
+        if (faceLandmarker) {
+          try {
+            const timestamp = Math.max(now, lastTimestamp + 1);
+            lastTimestamp = timestamp;
+            const result = faceLandmarker.detectForVideo(webcam, timestamp);
+            if (result.faceLandmarks && result.faceLandmarks.length) {
+              const landmarks = result.faceLandmarks[0];
+              Object.assign(targetPose, getLandmarkPose(landmarks, result.facialTransformationMatrixes));
+              Object.assign(targetFaceMetrics, getFacialExpressionMetrics(landmarks));
+              lastFaceSeenAt = now;
+              if (!faceDetected) {
+                faceDetected = true;
+                setStatus("Face tracking active · cartoon animation only", "good");
               }
-            } catch (_) {
-              if (!trackerFailureShown) {
-                trackerFailureShown = true;
-                setStatus("Face tracking paused · retrying next frame", "warn");
+            } else {
+              faceDetected = false;
+              if (now - lastFaceSeenAt >= FACE_LOST_DELAY) {
+                Object.assign(targetPose, { pitch:0, yaw:0, roll:0, x:0, y:0 });
+                Object.assign(targetFaceMetrics, neutralFaceMetrics);
               }
+              setStatus("Camera tracking only · move into view", "warn");
+            }
+          } catch (_) {
+            if (!trackerFailureShown) {
+              trackerFailureShown = true;
+              setStatus("Face tracking paused · retrying next frame", "warn");
             }
           }
-
-          renderMouthCrop(landmarks);
-          updateCompositeTexture();
         }
+
+        // Only numeric landmark measurements reach the compositor. Video
+        // pixels are never cropped, masked, sampled to a canvas, or drawn.
+        updateCompositeTexture(now);
       }
 
       function animationLoop(now) {
@@ -751,54 +750,256 @@
         window.requestAnimationFrame(animationLoop);
       }
 
-      function updateCompositeTexture() {
-        if (!compositeCanvas || !compositeContext || !mouthLayerContext ||
-            !mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
+      function traceRoundedRect(context, x, y, width, height, radius) {
+        const r = Math.min(radius, width / 2, height / 2);
+        context.beginPath();
+        context.moveTo(x + r, y);
+        context.lineTo(x + width - r, y);
+        context.quadraticCurveTo(x + width, y, x + width, y + r);
+        context.lineTo(x + width, y + height - r);
+        context.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+        context.lineTo(x + r, y + height);
+        context.quadraticCurveTo(x, y + height, x, y + height - r);
+        context.lineTo(x, y + r);
+        context.quadraticCurveTo(x, y, x + r, y);
+        context.closePath();
+      }
 
-        const w = compositeCanvas.width;
-        const h = compositeCanvas.height;
-        const mx = w * settings.mouthX / 100;
-        const my = h * settings.mouthY / 100;
-        const mouthWidth = w * MOUTH_WIDTH / 100;
-        const mouthHeight = h * MOUTH_HEIGHT / 100;
-        const radiusX = mouthWidth / 2;
-        const radiusY = mouthHeight / 2;
-        const left = mx - radiusX;
-        const top = my - radiusY;
+      function drawCartoonMouth(context, now) {
+        const w = compositeCanvas.width, h = compositeCanvas.height;
+        const cx = w * settings.mouthX / 100, cy = h * settings.mouthY / 100;
+        const open = clamp(Math.max(currentFaceMetrics.mouthOpen, smoothedVoice * 0.42), 0, 1);
+        const zoom = clamp(0.92 + (settings.mouthZoom - 0.65) * 0.145, 0.92, 1.55);
+        const widthScale = clamp(currentFaceMetrics.mouthWidth, 0.72, 1.42);
+        const halfW = (w * MOUTH_WIDTH / 100 * zoom * widthScale) / 2;
+        const halfH = (h * MOUTH_HEIGHT / 100 * (0.14 + open * 1.2)) / 2;
+        const curve = currentFaceMetrics.smile * halfH * 0.58;
 
+        context.save();
+        const halo = context.createRadialGradient(cx, cy, 0, cx, cy, halfW * 1.45);
+        halo.addColorStop(0, "rgba(5,3,8,0.24)");
+        halo.addColorStop(0.68, "rgba(8,4,12,0.11)");
+        halo.addColorStop(1, "rgba(8,4,12,0)");
+        context.fillStyle = halo;
+        context.beginPath();
+        context.ellipse(cx, cy + halfH * 0.12, halfW * 1.2, halfH * 1.8, 0, 0, Math.PI * 2);
+        context.fill();
+        context.restore();
+
+        context.save();
+        context.globalCompositeOperation = "source-over";
+        context.shadowColor = "rgba(6,2,12,0.46)";
+        context.shadowBlur = 5;
+        context.beginPath();
+        context.moveTo(cx - halfW, cy);
+        context.bezierCurveTo(cx - halfW * 0.55, cy - halfH * 0.64 - curve * 0.22, cx + halfW * 0.55, cy - halfH * 0.64 - curve * 0.22, cx + halfW, cy);
+        context.bezierCurveTo(cx + halfW * 0.58, cy + halfH * 0.86 + curve, cx - halfW * 0.58, cy + halfH * 0.86 + curve, cx - halfW, cy);
+        context.closePath();
+        const interior = context.createRadialGradient(cx, cy, 1, cx, cy, halfW * 1.05);
+        interior.addColorStop(0, "#050409");
+        interior.addColorStop(0.72, "#100a14");
+        interior.addColorStop(1, "#211326");
+        context.fillStyle = interior;
+        context.fill();
+        context.shadowBlur = 0;
+
+        context.save();
+        context.clip();
+        if (open > 0.2) {
+          const teethHeight = halfH * 0.42 * clamp((open - 0.12) / 0.78, 0, 1);
+          const teethY = cy - halfH * 0.42;
+          traceRoundedRect(context, cx - halfW * 0.72, teethY, halfW * 1.44, teethHeight, Math.max(2, teethHeight * 0.22));
+          const teeth = context.createLinearGradient(0, teethY, 0, teethY + teethHeight);
+          teeth.addColorStop(0, "#fffef4");
+          teeth.addColorStop(1, "#d8d7d2");
+          context.fillStyle = teeth;
+          context.fill();
+        }
+        if (open > 0.58) {
+          const tongueWidth = halfW * 1.12;
+          const tongueHeight = halfH * 0.48 * clamp((open - 0.5) / 0.5, 0, 1);
+          const tongueY = cy + halfH * 0.43;
+          const tongue = context.createLinearGradient(0, tongueY - tongueHeight, 0, tongueY + tongueHeight);
+          tongue.addColorStop(0, "#f58aab");
+          tongue.addColorStop(1, "#a83265");
+          context.fillStyle = tongue;
+          context.beginPath();
+          context.ellipse(cx, tongueY, tongueWidth / 2, tongueHeight, 0, 0, Math.PI * 2);
+          context.fill();
+          context.strokeStyle = "rgba(100,20,52,0.55)";
+          context.lineWidth = Math.max(1.2, w * 0.0015);
+          context.beginPath();
+          context.moveTo(cx, tongueY - tongueHeight * 0.45);
+          context.lineTo(cx, tongueY + tongueHeight * 0.35);
+          context.stroke();
+        }
+        context.restore();
+
+        context.strokeStyle = "rgba(199,105,154,0.34)";
+        context.lineWidth = Math.max(1.4, w * 0.002);
+        context.beginPath();
+        context.moveTo(cx - halfW * 0.54, cy + halfH * 0.72 + curve * 0.5);
+        context.quadraticCurveTo(cx, cy + halfH * 0.99 + curve, cx + halfW * 0.54, cy + halfH * 0.72 + curve * 0.5);
+        context.stroke();
+        context.restore();
+      }
+
+      function drawSingleCartoonEye(context, cx, cy, rx, ry, gazeX, gazeY, blink, style, smile, pulse) {
+        const squint = style === "bloodshot" ? clamp(Math.max(blink, (smile - 0.05) * 0.9), 0, 0.88) : blink;
+        const eyeOpen = Math.max(0.07, 1 - squint * 0.94);
+        context.save();
+        context.translate(cx, cy);
+        context.scale(1, eyeOpen);
+
+        if (style === "googly") {
+          const white = context.createRadialGradient(-rx * 0.22, -ry * 0.35, 1, 0, 0, rx * 1.25);
+          white.addColorStop(0, "#ffffff");
+          white.addColorStop(0.72, "#f5f4ee");
+          white.addColorStop(1, "#b9b9c2");
+          context.shadowColor = "rgba(0,0,0,0.42)";
+          context.shadowBlur = 6;
+          context.fillStyle = white;
+          context.beginPath();
+          context.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+          context.fill();
+          context.shadowBlur = 0;
+          context.save();
+          context.beginPath();
+          context.ellipse(0, 0, rx * 0.94, ry * 0.94, 0, 0, Math.PI * 2);
+          context.clip();
+          const px = clamp(gazeX, -1, 1) * rx * 0.42;
+          const py = clamp(gazeY, -1, 1) * ry * 0.40;
+          context.fillStyle = "#17121e";
+          context.beginPath();
+          context.ellipse(px, py, rx * 0.34, ry * 0.43, 0, 0, Math.PI * 2);
+          context.fill();
+          context.fillStyle = "rgba(255,255,255,0.96)";
+          context.beginPath();
+          context.arc(px - rx * 0.12, py - ry * 0.19, Math.max(1.5, rx * 0.095), 0, Math.PI * 2);
+          context.fill();
+          context.restore();
+        } else if (style === "bloodshot") {
+          const sclera = context.createRadialGradient(0, -ry * 0.1, 1, 0, 0, rx * 1.1);
+          sclera.addColorStop(0, "#fff7f0");
+          sclera.addColorStop(0.8, "#e9d6d8");
+          sclera.addColorStop(1, "#a86672");
+          context.fillStyle = sclera;
+          context.beginPath();
+          context.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+          context.fill();
+          context.save();
+          context.beginPath();
+          context.ellipse(0, 0, rx * 0.94, ry * 0.9, 0, 0, Math.PI * 2);
+          context.clip();
+          context.strokeStyle = "rgba(176,42,64,0.72)";
+          context.lineWidth = Math.max(1, rx * 0.045);
+          for (let i = 0; i < 4; i++) {
+            const side = i < 2 ? -1 : 1;
+            const sy = (i % 2 ? -1 : 1) * ry * 0.18;
+            context.beginPath();
+            context.moveTo(side * rx * 0.86, sy);
+            context.quadraticCurveTo(side * rx * 0.45, sy * 0.2, side * rx * 0.18, 0);
+            context.stroke();
+          }
+          const px = clamp(gazeX, -1, 1) * rx * 0.24;
+          const py = clamp(gazeY, -1, 1) * ry * 0.18;
+          context.fillStyle = "#3c1720";
+          context.beginPath();
+          context.ellipse(px, py, rx * 0.21, ry * 0.33, 0, 0, Math.PI * 2);
+          context.fill();
+          context.restore();
+
+          context.fillStyle = "rgba(34,16,25,0.94)";
+          context.beginPath();
+          context.moveTo(-rx * 1.04, -ry * 1.05);
+          context.lineTo(rx * 1.04, -ry * 1.05);
+          context.quadraticCurveTo(0, -ry * 0.05 + squint * ry * 0.78, -rx * 1.04, -ry * 0.3 + squint * ry * 0.68);
+          context.closePath();
+          context.fill();
+        } else if (style === "visor") {
+          const eyeHeight = ry * (0.22 + 0.78 * eyeOpen);
+          const glow = 0.55 + pulse * 0.35;
+          context.shadowColor = "rgba(91,255,95," + glow + ")";
+          context.shadowBlur = 12 + pulse * 8;
+          context.strokeStyle = "rgba(147,255,83," + (0.78 + pulse * 0.2) + ")";
+          context.lineWidth = Math.max(2, rx * 0.13);
+          context.beginPath();
+          context.moveTo(-rx * 0.84, 0);
+          context.quadraticCurveTo(0, -eyeHeight * 0.9, rx * 0.84, 0);
+          context.quadraticCurveTo(0, eyeHeight * 0.7, -rx * 0.84, 0);
+          context.stroke();
+          context.shadowBlur = 0;
+          context.strokeStyle = "rgba(195,88,255,0.9)";
+          context.lineWidth = Math.max(1.4, rx * 0.06);
+          context.beginPath();
+          const gx = clamp(gazeX, -1, 1) * rx * 0.34;
+          const gy = clamp(gazeY, -1, 1) * ry * 0.12;
+          context.moveTo(-rx * 0.35 + gx, gy);
+          context.lineTo(rx * 0.35 + gx, gy);
+          context.stroke();
+        }
+        context.restore();
+
+        if (blink > 0.78 && style !== "bloodshot" && style !== "visor") {
+          context.save();
+          context.strokeStyle = "rgba(28,18,32,0.94)";
+          context.lineWidth = Math.max(2, ry * 0.16);
+          context.beginPath();
+          context.moveTo(cx - rx * 0.78, cy);
+          context.quadraticCurveTo(cx, cy + ry * 0.18, cx + rx * 0.78, cy);
+          context.stroke();
+          context.restore();
+        }
+      }
+
+      function drawCartoonEyes(context, now) {
+        const style = settings.eyeStyle;
+        if (style === "none") return;
+        const w = compositeCanvas.width, h = compositeCanvas.height;
+        const cx = w * settings.eyeX / 100, cy = h * settings.eyeY / 100;
+        const size = settings.eyeSize;
+        const rx = w * 0.043 * size, ry = h * 0.027 * size;
+        const spacing = w * 0.112 * size;
+        const pulse = clamp(0.5 + 0.5 * Math.sin(now * 0.006) + smoothedVoice * 0.7, 0, 1);
+        const gazeX = currentFaceMetrics.gazeX, gazeY = currentFaceMetrics.gazeY;
+        const blink = currentFaceMetrics.blink;
+
+        if (style === "visor") {
+          context.save();
+          const visorWidth = spacing * 2 + rx * 2.45, visorHeight = ry * 2.75;
+          const x = cx - visorWidth / 2, y = cy - visorHeight / 2;
+          context.shadowColor = "rgba(91,255,95," + (0.34 + pulse * 0.38) + ")";
+          context.shadowBlur = 14 + pulse * 10;
+          const gradient = context.createLinearGradient(x, y, x + visorWidth, y + visorHeight);
+          gradient.addColorStop(0, "rgba(38,255,93,0.32)");
+          gradient.addColorStop(0.5, "rgba(92,40,174,0.34)");
+          gradient.addColorStop(1, "rgba(38,255,93,0.32)");
+          traceRoundedRect(context, x, y, visorWidth, visorHeight, visorHeight * 0.35);
+          context.fillStyle = gradient;
+          context.fill();
+          context.strokeStyle = "rgba(124,255,104," + (0.7 + pulse * 0.25) + ")";
+          context.lineWidth = Math.max(2, w * 0.0028);
+          context.stroke();
+          context.restore();
+        }
+        drawSingleCartoonEye(context, cx - spacing, cy, rx, ry, gazeX, gazeY, blink, style, currentFaceMetrics.smile, pulse);
+        drawSingleCartoonEye(context, cx + spacing, cy, rx, ry, gazeX, gazeY, blink, style, currentFaceMetrics.smile, pulse);
+      }
+
+      function updateCompositeTexture(now) {
+        if (!compositeCanvas || !compositeContext || !mascotImage ||
+            !mascotImage.complete || !mascotImage.naturalWidth) return;
+        const w = compositeCanvas.width, h = compositeCanvas.height;
+        const frameTime = Number.isFinite(now) ? now : performance.now();
         compositeContext.save();
         compositeContext.globalCompositeOperation = "source-over";
         compositeContext.globalAlpha = 1;
         compositeContext.clearRect(0, 0, w, h);
         compositeContext.drawImage(mascotCanvas, 0, 0, w, h);
-
-        // Draw exactly one compact mouth into its own cleared layer, then fade
-        // its perimeter with a radial alpha mask. There is no outer oval fill.
-        if (faceVisible && webcamOpacity > 0.01) {
-          mouthLayerContext.save();
-          mouthLayerContext.globalCompositeOperation = "source-over";
-          mouthLayerContext.globalAlpha = 1;
-          mouthLayerContext.clearRect(0, 0, mouthLayerCanvas.width, mouthLayerCanvas.height);
-          mouthLayerContext.drawImage(mouthCanvas, left, top, mouthWidth, mouthHeight);
-          mouthLayerContext.globalCompositeOperation = "destination-in";
-          paintSoftMouthMask(
-            mouthLayerContext, mx, my, radiusX, radiusY,
-            mouthLayerCanvas.width, mouthLayerCanvas.height
-          );
-          mouthLayerContext.restore();
-
-          compositeContext.globalAlpha = webcamOpacity;
-          compositeContext.drawImage(mouthLayerCanvas, 0, 0, w, h);
-        } else {
-          compositeContext.globalAlpha = closedMouthOpacity;
-          paintSoftMouthGradient(compositeContext, mx, my, radiusX, radiusY, [
-            [0, "rgba(9,6,10,0.96)"],
-            [0.72, "rgba(13,9,15,0.9)"],
-            [1, "rgba(18,13,20,0)"]
-          ]);
-        }
+        // All visible facial expressions are canvas vector graphics, never video frames.
+        drawCartoonMouth(compositeContext, frameTime);
+        drawCartoonEyes(compositeContext, frameTime);
         compositeContext.restore();
-
         if (headTexture) headTexture.needsUpdate = true;
       }
 
@@ -906,8 +1107,6 @@
           mediaStream = await requestCameraStreamWithFallback();
           webcam.srcObject = mediaStream;
           await webcam.play();
-          configureMouthCanvasResolution();
-          renderMouthCrop(null);
 
           const AudioContextClass = window.AudioContext || window.webkitAudioContext;
           if (AudioContextClass) {
