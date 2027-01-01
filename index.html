@@ -587,6 +587,361 @@
         updateCompositeTexture();
       }
 
+      function showOutfitToast(username, presetKey) {
+        const preset = OUTFIT_PRESETS[presetKey];
+        if (!preset) return;
+        const viewer = String(username || "Viewer").replace(/^@/, "").slice(0, 32);
+        outfitToast.textContent = "🌿 @" + viewer + " equipped " + preset.name + "!";
+        outfitToast.classList.add("visible");
+        window.clearTimeout(outfitToastHandle);
+        outfitToastHandle = window.setTimeout(function () {
+          outfitToast.classList.remove("visible");
+        }, 4200);
+      }
+
+      function setNugOutfit(presetKey, username, options) {
+        const key = String(presetKey || "").toLowerCase().trim();
+        const preset = OUTFIT_PRESETS[key];
+        if (!preset) return false;
+        const opts = options || {};
+        activeOutfit = key;
+        settings.activeOutfit = key;
+        settings.eyeStyle = preset.eyeStyle;
+        if (key === "couchlock") {
+          targetFaceMetrics.mouthOpen = Math.min(targetFaceMetrics.mouthOpen, 0.08);
+          targetFaceMetrics.smile = Math.min(targetFaceMetrics.smile, -0.14);
+        }
+        window.clearTimeout(outfitResetHandle);
+        if (!opts.silent && key !== "default" && settings.outfitAutoReset > 0) {
+          outfitResetHandle = window.setTimeout(function () {
+            setNugOutfit("default", "Auto Reset", { silent: false, noTimer: true });
+          }, settings.outfitAutoReset * 1000);
+        }
+        saveSettings();
+        syncControls();
+        updateCompositeTexture(performance.now());
+        if (!opts.silent) showOutfitToast(username || "Viewer", key);
+        return true;
+      }
+
+      window.setNugOutfit = setNugOutfit;
+
+      function drawHeadphoneBandOnTop(context, width, height) {
+        if (!mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
+        context.save();
+        context.globalCompositeOperation = "source-over";
+        context.globalAlpha = 1;
+        context.beginPath();
+        context.moveTo(width * 0.17, height * 0.19);
+        context.bezierCurveTo(
+          width * 0.27, height * 0.045,
+          width * 0.73, height * 0.045,
+          width * 0.83, height * 0.19
+        );
+        context.lineTo(width * 0.84, height * 0.225);
+        context.bezierCurveTo(
+          width * 0.73, height * 0.115,
+          width * 0.27, height * 0.115,
+          width * 0.16, height * 0.225
+        );
+        context.closePath();
+        context.clip();
+        context.drawImage(mascotImage, 0, 0, width, height);
+        context.restore();
+      }
+
+      function drawCrown(context, width, height) {
+        const left = width * 0.285, right = width * 0.715, baseY = height * 0.205;
+        context.save();
+        context.shadowColor = "rgba(255,190,65,0.48)";
+        context.shadowBlur = width * 0.012;
+        context.beginPath();
+        context.moveTo(left, baseY);
+        context.lineTo(width * 0.255, height * 0.075);
+        context.lineTo(width * 0.385, height * 0.145);
+        context.lineTo(width * 0.49, height * 0.035);
+        context.lineTo(width * 0.615, height * 0.145);
+        context.lineTo(width * 0.745, height * 0.075);
+        context.lineTo(right, baseY);
+        context.quadraticCurveTo(width * 0.5, height * 0.25, left, baseY);
+        context.closePath();
+        const gold = context.createLinearGradient(0, height * 0.04, 0, baseY);
+        gold.addColorStop(0, "#fff3b0");
+        gold.addColorStop(0.38, "#e6ad32");
+        gold.addColorStop(0.72, "#966018");
+        gold.addColorStop(1, "#f4cd63");
+        context.fillStyle = gold;
+        context.fill();
+        context.shadowBlur = 0;
+        context.strokeStyle = "#ffedaa";
+        context.lineWidth = width * 0.004;
+        context.stroke();
+        [0.34,0.49,0.64].forEach(function (x, i) {
+          context.fillStyle = i === 1 ? "#61ff99" : "#b77cff";
+          context.beginPath();
+          context.arc(width * x, height * (i === 1 ? 0.11 : 0.14), width * 0.012, 0, Math.PI * 2);
+          context.fill();
+        });
+        context.restore();
+      }
+
+      function drawCubanChain(context, width, height) {
+        context.save();
+        context.shadowColor = "rgba(255,189,66,0.35)";
+        context.shadowBlur = width * 0.01;
+        context.strokeStyle = "#7d4b12";
+        context.lineWidth = width * 0.027;
+        context.lineCap = "round";
+        context.beginPath();
+        context.moveTo(width * 0.285, height * 0.735);
+        context.bezierCurveTo(width * 0.34, height * 0.91, width * 0.66, height * 0.91, width * 0.715, height * 0.735);
+        context.stroke();
+        context.shadowBlur = 0;
+        context.strokeStyle = "#f6c65b";
+        context.lineWidth = width * 0.015;
+        context.beginPath();
+        context.moveTo(width * 0.285, height * 0.735);
+        context.bezierCurveTo(width * 0.34, height * 0.91, width * 0.66, height * 0.91, width * 0.715, height * 0.735);
+        context.stroke();
+        for (let i = 0; i <= 18; i++) {
+          const t = i / 18;
+          const x = width * (0.285 + 0.43 * t);
+          const y = height * (0.735 + 0.175 * Math.sin(Math.PI * t));
+          context.save();
+          context.translate(x, y);
+          context.rotate((t - 0.5) * 0.9);
+          context.strokeStyle = i % 2 ? "#ffe69a" : "#a86b20";
+          context.lineWidth = width * 0.006;
+          context.beginPath();
+          context.ellipse(0, 0, width * 0.014, height * 0.012, 0, 0, Math.PI * 2);
+          context.stroke();
+          context.restore();
+        }
+        context.restore();
+      }
+
+      function drawBeanie(context, width, height) {
+        const x = width * 0.255, y = height * 0.045, w = width * 0.49, h = height * 0.255;
+        context.save();
+        context.shadowColor = "rgba(0,0,0,0.48)";
+        context.shadowBlur = width * 0.012;
+        const knit = context.createLinearGradient(x, y, x + w, y + h);
+        knit.addColorStop(0, "#20283a");
+        knit.addColorStop(0.5, "#394052");
+        knit.addColorStop(1, "#171b29");
+        context.fillStyle = knit;
+        context.beginPath();
+        context.moveTo(x + w * 0.06, y + h);
+        context.bezierCurveTo(x + w * 0.02, y + h * 0.22, x + w * 0.2, y, x + w * 0.5, y);
+        context.bezierCurveTo(x + w * 0.82, y, x + w * 0.99, y + h * 0.22, x + w * 0.94, y + h);
+        context.quadraticCurveTo(x + w * 0.5, y + h * 1.08, x + w * 0.06, y + h);
+        context.fill();
+        context.fillStyle = "#4e586a";
+        traceRoundedRect(context, x + w * 0.04, y + h * 0.79, w * 0.92, h * 0.22, h * 0.08);
+        context.fill();
+        context.strokeStyle = "rgba(185,255,208,0.22)";
+        context.lineWidth = width * 0.002;
+        for (let i = 1; i < 9; i++) {
+          const lx = x + w * i / 10;
+          context.beginPath();
+          context.moveTo(lx, y + h * 0.22);
+          context.lineTo(lx - w * 0.015, y + h * 0.78);
+          context.stroke();
+        }
+        context.restore();
+      }
+
+      function drawCjoHeadsetGlow(context, width, height, now) {
+        const pulse = 0.45 + 0.35 * (0.5 + 0.5 * Math.sin(now * 0.006));
+        context.save();
+        context.lineCap = "round";
+        context.shadowColor = "rgba(70,255,120,0.85)";
+        context.shadowBlur = width * (0.012 + pulse * 0.009);
+        context.strokeStyle = "rgba(82,255,125," + (0.5 + pulse * 0.4) + ")";
+        context.lineWidth = width * 0.008;
+        context.beginPath();
+        context.moveTo(width * 0.18, height * 0.31);
+        context.lineTo(width * 0.18, height * 0.54);
+        context.moveTo(width * 0.82, height * 0.31);
+        context.lineTo(width * 0.82, height * 0.54);
+        context.stroke();
+        context.shadowBlur = 0;
+        context.strokeStyle = "rgba(202,91,255,0.78)";
+        context.lineWidth = width * 0.003;
+        context.beginPath();
+        context.moveTo(width * 0.17, height * 0.39);
+        context.lineTo(width * 0.17, height * 0.49);
+        context.moveTo(width * 0.83, height * 0.39);
+        context.lineTo(width * 0.83, height * 0.49);
+        context.stroke();
+        context.restore();
+      }
+
+      function drawPartyHat(context, width, height, now) {
+        context.save();
+        context.shadowColor = "rgba(98,255,170,0.38)";
+        context.shadowBlur = width * 0.01;
+        const rainbow = context.createLinearGradient(width * 0.43, height * 0.02, width * 0.58, height * 0.24);
+        rainbow.addColorStop(0, "#ff4e88");
+        rainbow.addColorStop(0.24, "#ffc64e");
+        rainbow.addColorStop(0.48, "#59f58e");
+        rainbow.addColorStop(0.72, "#5aa7ff");
+        rainbow.addColorStop(1, "#b86bff");
+        context.fillStyle = rainbow;
+        context.beginPath();
+        context.moveTo(width * 0.36, height * 0.19);
+        context.lineTo(width * 0.5, height * 0.01);
+        context.lineTo(width * 0.64, height * 0.19);
+        context.closePath();
+        context.fill();
+        context.shadowBlur = 0;
+        context.strokeStyle = "rgba(255,255,255,0.85)";
+        context.lineWidth = width * 0.003;
+        context.beginPath();
+        context.moveTo(width * 0.5, height * 0.01);
+        context.lineTo(width * 0.5, height * 0.22);
+        context.stroke();
+        const angle = now * 0.004;
+        context.translate(width * 0.5, height * 0.015);
+        context.rotate(angle);
+        context.fillStyle = "#d6ff84";
+        context.beginPath();
+        context.ellipse(-width * 0.045, 0, width * 0.048, height * 0.014, -0.18, 0, Math.PI * 2);
+        context.ellipse(width * 0.045, 0, width * 0.048, height * 0.014, 0.18, 0, Math.PI * 2);
+        context.fill();
+        context.fillStyle = "#ffffff";
+        context.beginPath();
+        context.arc(0, 0, width * 0.008, 0, Math.PI * 2);
+        context.fill();
+        context.restore();
+      }
+
+      function drawOutfitAccessories(context, now) {
+        const width = compositeCanvas.width, height = compositeCanvas.height;
+        if (activeOutfit === "default") return;
+
+        if (activeOutfit === "vip") {
+          drawCrown(context, width, height);
+          drawCubanChain(context, width, height);
+          context.save();
+          context.font = "900 " + Math.round(width * 0.09) + "px Georgia, serif";
+          context.textAlign = "center";
+          context.textBaseline = "middle";
+          context.shadowColor = "rgba(255,194,75,0.75)";
+          context.shadowBlur = 7;
+          context.fillStyle = "#ffdf7b";
+          context.fillText("$", width * 0.39, height * 0.435);
+          context.fillText("$", width * 0.61, height * 0.435);
+          context.restore();
+        } else if (activeOutfit === "couchlock") {
+          drawBeanie(context, width, height);
+        } else if (activeOutfit === "cjo") {
+          drawCjoHeadsetGlow(context, width, height, now);
+          context.save();
+          const x = width * 0.28, y = height * 0.395, visorW = width * 0.44, visorH = height * 0.105;
+          context.shadowColor = "rgba(62,255,114,0.72)";
+          context.shadowBlur = 17;
+          const glass = context.createLinearGradient(x, y, x + visorW, y + visorH);
+          glass.addColorStop(0, "rgba(35,255,96,0.34)");
+          glass.addColorStop(0.5, "rgba(100,41,165,0.36)");
+          glass.addColorStop(1, "rgba(35,255,96,0.34)");
+          traceRoundedRect(context, x, y, visorW, visorH, visorH * 0.35);
+          context.fillStyle = glass;
+          context.fill();
+          context.strokeStyle = "#75ff92";
+          context.lineWidth = width * 0.004;
+          context.stroke();
+          context.restore();
+        } else if (activeOutfit === "party") {
+          context.save();
+          context.strokeStyle = "rgba(91,255,178,0.34)";
+          context.lineWidth = width * 0.012;
+          context.shadowColor = "rgba(89,255,167,0.7)";
+          context.shadowBlur = 22;
+          context.beginPath();
+          context.ellipse(width * 0.5, height * 0.48, width * 0.43, height * 0.42, 0, 0, Math.PI * 2);
+          context.stroke();
+          context.restore();
+        }
+
+        // Bring the original black headphone band and pads back above each
+        // preset accessory so no hat or neon color spills onto the padding.
+        drawHeadphoneBandOnTop(context, width, height);
+        if (activeOutfit === "party") drawPartyHat(context, width, height, now);
+      }
+
+      function parsePresetFromText(value) {
+        const text = String(value || "").toLowerCase();
+        const tagged = text.match(/\[nug:(default|vip|couchlock|cjo|party)\]/i);
+        if (tagged) return tagged[1].toLowerCase();
+        if (/\b(couch\s*lock|couchlock|beanie)\b/.test(text)) return "couchlock";
+        if (/\b(vip|high\s*roller|crown)\b/.test(text)) return "vip";
+        if (/\b(chief\s*juice|\bcjo\b|visor)\b/.test(text)) return "cjo";
+        if (/\b(party|propeller|googly)\b/.test(text)) return "party";
+        if (/\b(default\s*solo|default\s*outfit)\b/.test(text)) return "default";
+        return "";
+      }
+
+      function processLiveBridgePayload(raw) {
+        if (!raw || typeof raw !== "object") return;
+        if (raw.type === "OUTFIT") {
+          setNugOutfit(raw.outfit, raw.user || raw.username || "Viewer");
+          return;
+        }
+        if (!settings.liveBridgeConnected) return;
+
+        let envelope = raw;
+        if (raw.push && raw.push.pub) envelope = raw.push.pub.data || raw.push.pub;
+        if (envelope && envelope.pub && envelope.pub.data) envelope = envelope.pub.data;
+        if (typeof envelope.data === "string") {
+          try { envelope = Object.assign({}, envelope, { payload: JSON.parse(envelope.data) }); } catch (_) {}
+        } else if (envelope.data && typeof envelope.data === "object") {
+          envelope.payload = envelope.data;
+        }
+        const eventName = String(envelope.event || envelope.type || envelope.tags && envelope.tags.event || "");
+        const payload = envelope.payload || envelope.data || envelope;
+        const sourceChannel = String(payload.channel_slug || payload.channel || raw.channel || "").replace(/^@/,"").toLowerCase();
+        if (sourceChannel && sourceChannel !== settings.kickChannel.toLowerCase()) return;
+        let presetKey = "";
+        let username = payload.username || payload.sender && payload.sender.username ||
+          payload.redeemer && (payload.redeemer.username || payload.redeemer.name) || "Viewer";
+
+        if (/RewardRedeemedEvent/i.test(eventName)) {
+          const reward = payload.reward || {};
+          presetKey = parsePresetFromText([
+            payload.reward_title, reward.title, payload.title, payload.user_input, payload.input
+          ].filter(Boolean).join(" "));
+        } else {
+          const content = payload.content || payload.message && payload.message.content ||
+            payload.message || payload.text || "";
+          presetKey = parsePresetFromText(content);
+        }
+        const eventKey = [eventName, payload.id || payload.redemption_id || "", username, presetKey].join("|");
+        if (!presetKey || eventKey === lastBridgeEventKey) return;
+        lastBridgeEventKey = eventKey;
+        setNugOutfit(presetKey, username);
+      }
+
+      function initializeOutfitBroadcast() {
+        if (typeof BroadcastChannel !== "function") {
+          bridgeStatus.textContent = "This browser does not support BroadcastChannel.";
+          return;
+        }
+        try {
+          outfitBroadcast = new BroadcastChannel("solo_nug_cjo");
+          outfitBroadcast.addEventListener("message", function (event) {
+            processLiveBridgePayload(event.data);
+          });
+          if (settings.liveBridgeConnected) {
+            bridgeStatus.textContent = "Relay listener enabled for #" + settings.kickChannel + " · waiting for CJO events.";
+          } else {
+            bridgeStatus.textContent = "Local outfit controls ready · live relay is disconnected.";
+          }
+        } catch (_) {
+          bridgeStatus.textContent = "Could not start the local outfit event listener.";
+        }
+      }
+
       function applyMouthLayout() {
         drawMascotWithMouthOpening();
         syncControls();
@@ -602,6 +957,34 @@
         const control = controls[key];
         const eventName = control.tagName === "SELECT" ? "change" : "input";
         control.addEventListener(eventName, function (event) { updateSetting(key, event.target.value); });
+      });
+
+      outfitButtons.forEach(function (button) {
+        button.addEventListener("click", function () {
+          setNugOutfit(button.dataset.outfit, "Local Test");
+        });
+      });
+      outfitResetInput.addEventListener("change", function () {
+        const value = clamp(Number(outfitResetInput.value) || 0, 0, 3600);
+        settings.outfitAutoReset = value;
+        outfitResetInput.value = String(value);
+        outfitResetOutput.textContent = value === 0 ? "Permanent" : value + "s";
+        saveSettings();
+      });
+      kickChannelInput.addEventListener("change", function () {
+        settings.kickChannel = kickChannelInput.value.trim().replace(/^@/,"").toLowerCase().slice(0,40) || "solomitch27";
+        kickChannelInput.value = settings.kickChannel;
+        saveSettings();
+        if (settings.liveBridgeConnected) {
+          bridgeStatus.textContent = "Relay listener enabled for #" + settings.kickChannel + " · waiting for CJO events.";
+        }
+      });
+      liveBridgeToggle.addEventListener("change", function () {
+        settings.liveBridgeConnected = liveBridgeToggle.checked;
+        saveSettings();
+        bridgeStatus.textContent = settings.liveBridgeConnected
+          ? "Relay listener enabled for #" + settings.kickChannel + " · this toggle listens for bridged events; it does not open Kick's socket from this page."
+          : "Live relay listener paused · local outfit buttons still work.";
       });
 
       debugCamToggle.addEventListener("change", function () {
@@ -921,7 +1304,8 @@
       }
 
       function drawSingleCartoonEye(context, cx, cy, rx, ry, gazeX, gazeY, blink, style, smile, pulse) {
-        const squint = style === "bloodshot" ? clamp(Math.max(blink, (smile - 0.05) * 0.9), 0, 0.88) : blink;
+        const sleepyLid = activeOutfit === "couchlock" ? 0.34 : 0;
+        const squint = style === "bloodshot" ? clamp(Math.max(blink, sleepyLid, (smile - 0.05) * 0.9), 0, 0.88) : blink;
         const eyeOpen = Math.max(0.07, 1 - squint * 0.94);
         context.save();
         context.translate(cx, cy);
@@ -1072,6 +1456,7 @@
         compositeContext.globalAlpha = 1;
         compositeContext.clearRect(0, 0, w, h);
         compositeContext.drawImage(mascotCanvas, 0, 0, w, h);
+        drawOutfitAccessories(compositeContext, frameTime);
         // All visible facial expressions are canvas vector graphics, never video frames.
         drawCartoonMouth(compositeContext, frameTime);
         drawCartoonEyes(compositeContext, frameTime);
@@ -1224,8 +1609,10 @@
       }
 
       loadSettings();
+      activeOutfit = settings.activeOutfit || "default";
       syncControls();
       applyMouthLayout();
+      initializeOutfitBroadcast();
 
       mascotImage = new Image();
       mascotImage.onload = drawMascotWithMouthOpening;
