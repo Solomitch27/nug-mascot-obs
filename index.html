@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Solo Nug Mascot OBS Overlay</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mascot-wrap {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      animation: idleFloat 3.6s ease-in-out infinite;
+      transform-origin: center center;
+    }
+    .mascot-wrap img {
+      max-width: 96%;
+      max-height: 96%;
+      object-fit: contain;
+      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.55));
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    @keyframes idleFloat {
+      0%, 100% { transform: translateY(0px) rotate(0deg); }
+      50% { transform: translateY(-8px) rotate(0.6deg); }
+    }
+  </style>
+</head>
+<body>
+  <div class="mascot-wrap">
+    <img src="./nug-mascot.png" alt="Nug Mascot" />
+  </div>
+</body>
+</html>
