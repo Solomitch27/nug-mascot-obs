@@ -169,6 +169,14 @@
     body.controls-drawer-open .panel-heading { padding-right:0!important; }
     @keyframes controls-drawer-in { from { transform:translateX(24px); opacity:.7; } to { transform:translateX(0); opacity:1; } }
     @media (prefers-reduced-motion:reduce) { .controls-drawer-sheet { animation:none; } }
+    body.controls-only-mode { display:block!important; width:100vw!important; min-width:0!important; height:100vh!important; overflow:hidden!important; padding:0!important; background:linear-gradient(155deg,#151923,#090d13)!important; }
+    body.controls-only-mode #stage, body.controls-only-mode #camera-source, body.controls-only-mode #outfit-toast, body.controls-only-mode #panel-popout { display:none!important; }
+    body.controls-only-mode #calibration-panel { display:block!important; position:relative!important; inset:auto!important; left:auto!important; bottom:auto!important; width:100%!important; max-width:none!important; height:100vh!important; max-height:100vh!important; min-height:100vh!important; margin:0!important; padding:18px 16px 24px!important; overflow-y:auto!important; overscroll-behavior:contain; border:0!important; border-radius:0!important; background:transparent!important; box-shadow:none!important; opacity:1!important; visibility:visible!important; pointer-events:auto!important; transform:none!important; backdrop-filter:none!important; -webkit-backdrop-filter:none!important; }
+    body.controls-only-mode #panel-toggle { display:none!important; }
+    body.controls-only-mode .panel-heading { position:sticky; top:-18px; z-index:4; margin:-18px -16px 14px; padding:18px 16px 12px!important; background:rgba(13,17,25,.97); border-bottom:1px solid rgba(88,255,145,.16); }
+    body.controls-only-mode .calibration-grid { grid-template-columns:1fr!important; gap:13px!important; }
+    body.controls-only-mode .panel-footer { flex-wrap:wrap; }
+
 
 
 
@@ -453,6 +461,7 @@
       const status = document.getElementById("status");
       const queryParams = new URLSearchParams(window.location.search);
       const setupMode = queryParams.get("setup") === "1";
+      const controlsOnlyMode = queryParams.get("controls") === "1";
       const forceCleanPanel = queryParams.get("obs") === "1" || queryParams.get("clean") === "1";
       const panelToggle = document.getElementById("panel-toggle");
       const panelPopout = document.getElementById("panel-popout");
@@ -464,8 +473,9 @@
       let savedPanelState = null;
       try { savedPanelState = localStorage.getItem(PANEL_STATE_KEY); } catch (_) {}
       let panelCollapsed = forceCleanPanel || savedPanelState === "1" || (savedPanelState !== "0" && !setupMode);
-      body.classList.add("main-mascot-window");
+      body.classList.toggle("main-mascot-window", !controlsOnlyMode);
       body.classList.toggle("obs-mode", queryParams.get("obs") === "1");
+      body.classList.toggle("controls-only-mode", controlsOnlyMode);
 
       const controls = {
         mouthX: document.getElementById("mouth-x"),
@@ -659,6 +669,11 @@
         const msg=controlMessage("state",{statusText:status.textContent,statusClass:status.className,bridgeText:bridgeStatus.textContent});
         try { localStorage.setItem(CONTROL_SYNC_KEY,JSON.stringify(msg)); } catch(_) {}
         if(controlsChannel) { try { controlsChannel.postMessage(msg); } catch(_) {} }
+        if (controlsOnlyMode) {
+          const update=controlMessage("settings",{statusText:status.textContent,statusClass:status.className,bridgeText:bridgeStatus.textContent});
+          try { localStorage.setItem(CONTROL_SYNC_KEY,JSON.stringify(update)); } catch(_) {}
+          if(controlsChannel) { try { controlsChannel.postMessage(update); } catch(_) {} }
+        }
       }
       function updatePopupControls(doc,msg) {
         if(!doc || !msg || msg.type!=="state" || !msg.settings) return;
@@ -716,7 +731,14 @@
         if(!msg||!msg.id||msg.type==="state"||processedControlMessages.has(msg.id))return;
         processedControlMessages.add(msg.id);
         if(processedControlMessages.size>100)processedControlMessages.delete(processedControlMessages.values().next().value);
-        if(msg.type==="setting") applyPopupSetting(msg.key,msg.value);
+        if(msg.type==="settings" && msg.settings) {
+          settings=Object.assign({},settings,msg.settings);
+          activeOutfit=msg.activeOutfit||settings.activeOutfit||activeOutfit;
+          applyOutfitLayers(activeOutfit);
+          body.classList.toggle("show-debug-cam",!!settings.showDebugCam);
+          refreshBridgeStatus();
+          saveSettings(); syncControls(); applyMouthLayout();
+        } else if(msg.type==="setting") applyPopupSetting(msg.key,msg.value);
         else if(msg.type==="outfit") setNugOutfit(msg.presetKey,"Pop-out Controls");
         else if(msg.type==="reset") {
           window.clearTimeout(outfitResetHandle); activeOutfit="default"; applyOutfitLayers("default");
@@ -2327,26 +2349,34 @@
       applyMouthLayout();
       initializeOutfitBroadcast();
 
-      mascotImage = new Image();
-      mascotImage.onload = drawMascotWithMouthOpening;
-      mascotImage.onerror = function () { setStatus("Could not load nug-mascot.png","warn"); };
-      mascotImage.src = "./nug-mascot.png";
+      if (controlsOnlyMode) {
+        body.classList.add("controls-only-mode");
+        body.classList.remove("main-mascot-window","panel-collapsed");
+        setPanelCollapsed(false, false);
+        status.textContent = "Controls dock connected · changes sync to the OBS mascot.";
+        status.className = "good";
+        refreshBridgeStatus();
+        publishControlState();
+      } else {
+        mascotImage = new Image();
+        mascotImage.onload = drawMascotWithMouthOpening;
+        mascotImage.onerror = function () { setStatus("Could not load nug-mascot.png","warn"); };
+        mascotImage.src = "./nug-mascot.png";
 
-      psychedelicHatImage = new Image();
-      psychedelicHatImage.onload = drawMascotWithMouthOpening;
-      psychedelicHatImage.onerror = function () {
-        setStatus("Psychedelic hat asset could not load · original cap retained", "warn");
-      };
-      psychedelicHatImage.src = "./psychedelic-hat-cutout.png";
+        psychedelicHatImage = new Image();
+        psychedelicHatImage.onload = drawMascotWithMouthOpening;
+        psychedelicHatImage.onerror = function () {
+          setStatus("Psychedelic hat asset could not load · original cap retained", "warn");
+        };
+        psychedelicHatImage.src = "./psychedelic-hat-cutout.png";
 
-      window.addEventListener("pointerdown", function () {
-        if (audioContext && audioContext.state === "suspended") {
-          audioContext.resume().catch(function () {});
-        }
-      }, { passive: true });
+        window.addEventListener("pointerdown", function () {
+          if (audioContext && audioContext.state === "suspended") audioContext.resume().catch(function () {});
+        }, { passive: true });
 
-      initializeThreeD().then(function(){window.requestAnimationFrame(animationLoop);}).catch(function(){setStatus("3D renderer failed · check WebGL/network","warn");});
-      startCameraAndMicrophone();
+        initializeThreeD().then(function(){window.requestAnimationFrame(animationLoop);}).catch(function(){setStatus("3D renderer failed · check WebGL/network","warn");});
+        startCameraAndMicrophone();
+      }
     })();
   </script>
 </body>
