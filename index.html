@@ -43,18 +43,9 @@
       perspective: 1000px;
       perspective-origin: 50% 48%;
     }
-    #artwork {
-      position: relative;
-      width: 100%;
-      height: 100%;
-      flex: none;
-      overflow: visible;
-      background: transparent;
-      transform-origin: center center;
-      transform-style: preserve-3d;
-      will-change: transform;
-      backface-visibility: hidden;
-    }
+    #artwork { position:relative; width:100%; height:100%; overflow:visible; background:transparent; transform-style:preserve-3d; pointer-events:none; }
+    #three-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; background:transparent; }
+    #mascot-canvas, #mouth-window { display:none; }
 
     /* Layer 1: the webcam crop. The webcam source is cropped around the
        detected lips, mirrored, and feathered into the mascot's mouth opening. */
@@ -128,7 +119,6 @@
       transform: translate(-50%, 12px);
       transition: opacity 180ms ease, transform 180ms ease, visibility 180ms;
     }
-    body.ui-visible #calibration-panel,
     body.setup-mode #calibration-panel {
       opacity: 1;
       visibility: visible;
@@ -203,7 +193,8 @@
       font: inherit;
       cursor: pointer;
     }
-    #reset-settings:hover { background: rgba(255,255,255,0.14); }
+    #reset-settings:hover, #copy-obs-link:hover { background:rgba(255,255,255,0.14); }
+    #copy-obs-link { border:1px solid rgba(167,139,250,.55); border-radius:999px; padding:6px 11px; color:#fff; background:rgba(167,139,250,.18); font:inherit; font-weight:700; cursor:pointer; }
 
     @media (max-width: 520px) {
       #calibration-panel { padding: 12px; }
@@ -222,6 +213,7 @@
         <canvas id="mouth-feed" width="512" height="298"></canvas>
       </div>
       <canvas id="mascot-canvas" aria-label="Solo Nug mascot"></canvas>
+      <canvas id="three-canvas" aria-label="3D Solo Nug mascot"></canvas>
     </div>
   </main>
 
@@ -266,7 +258,7 @@
     </div>
     <div class="panel-footer">
       <span>Hover to show · ?setup=1 pins this panel · settings save automatically</span>
-      <button id="reset-settings" type="button">Reset</button>
+      <div style="display:flex;gap:8px;align-items:center"><button id="copy-obs-link" type="button">Copy OBS Link</button><button id="reset-settings" type="button">Reset</button></div>
     </div>
   </section>
 
@@ -288,6 +280,8 @@
       const MOUTH_BASE_HEIGHT = 11.5;
       const MOUTH_CROP_ASPECT = MOUTH_BASE_WIDTH / MOUTH_BASE_HEIGHT;
       const MOUTH_FEATHER = 24;
+      const FACE_LOST_DELAY = 500;
+      const THREE_CDN = "https://esm.sh/three@0.160.0";
       const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm";
       const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 
@@ -333,6 +327,9 @@
       let faceDetected = false;
       let trackerReady = false;
       let trackerFailureShown = false;
+      let lastFaceSeenAt = 0, faceVisible = false, webcamOpacity = 0, closedMouthOpacity = 1;
+      let THREE = null, renderer = null, scene = null, camera3D = null, headMesh = null, headTexture = null;
+      let compositeCanvas = null, compositeContext = null;
 
       const targetPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
       const currentPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
@@ -352,10 +349,9 @@
 
       function loadSettings() {
         try {
-          const saved = JSON.parse(
-            localStorage.getItem(SETTINGS_KEY) ||
-            localStorage.getItem(LEGACY_SETTINGS_KEY) ||
-            "{}"
+          const cfg = new URLSearchParams(window.location.search).get("cfg");
+          const saved = cfg ? JSON.parse(decodeURIComponent(cfg)) : JSON.parse(
+            localStorage.getItem(SETTINGS_KEY) || localStorage.getItem(LEGACY_SETTINGS_KEY) || "{}"
           );
           settings.mouthX = clamp(Number.isFinite(saved.mouthX) ? saved.mouthX :
             (Number.isFinite(saved.x) ? saved.x : DEFAULTS.mouthX), 42, 59);
@@ -427,6 +423,7 @@
         mascotContext.fill();
         mascotContext.restore();
         mascotContext.globalCompositeOperation = "source-over";
+        updateCompositeTexture();
       }
 
       function applyMouthLayout() {
@@ -451,9 +448,13 @@
       });
 
       document.getElementById("reset-settings").addEventListener("click", function () {
-        settings = Object.assign({}, DEFAULTS);
-        saveSettings();
-        applyMouthLayout();
+        settings = Object.assign({}, DEFAULTS); saveSettings(); applyMouthLayout();
+      });
+      document.getElementById("copy-obs-link").addEventListener("click", async function () {
+        const url = new URL(window.location.href); url.search = ""; url.hash = "";
+        url.searchParams.set("cfg", encodeURIComponent(JSON.stringify(settings)));
+        try { await navigator.clipboard.writeText(url.toString()); setStatus("OBS link copied · saved settings included","good"); }
+        catch (_) { setStatus("Clipboard blocked · URL: " + url.toString(),"warn"); }
       });
 
       function showCalibrationPanel() {
@@ -465,13 +466,7 @@
         }, 3600);
       }
 
-      if (setupMode) {
-        body.classList.add("setup-mode");
-      } else {
-        window.addEventListener("pointermove", showCalibrationPanel, { passive: true });
-        window.addEventListener("pointerdown", showCalibrationPanel, { passive: true });
-        window.addEventListener("keydown", showCalibrationPanel);
-      }
+      if (setupMode) body.classList.add("setup-mode");
 
       function getLandmarkPose(landmarks, matrices) {
         let pitch = 0;
@@ -619,14 +614,19 @@
               if (result.faceLandmarks && result.faceLandmarks.length) {
                 landmarks = result.faceLandmarks[0];
                 Object.assign(targetPose, getLandmarkPose(landmarks, result.facialTransformationMatrixes));
-                if (!faceDetected) {
-                  faceDetected = true;
-                  setStatus("Face tracking active · camera + mic live", "good");
-                }
+                if (!faceDetected) { faceDetected = true; setStatus("Face tracking active · camera + mic live","good"); }
+                lastFaceSeenAt = now; faceVisible = true;
+                webcamOpacity = Math.min(1, webcamOpacity + 0.28);
+                closedMouthOpacity = Math.max(0, closedMouthOpacity - 0.28);
+                updateCompositeTexture();
               } else {
                 faceDetected = false;
-                Object.assign(targetPose, { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 });
-                setStatus("Camera live · move into view for face tracking", "warn");
+                if (now - lastFaceSeenAt >= FACE_LOST_DELAY) {
+                  faceVisible = false; webcamOpacity = Math.max(0, webcamOpacity - 0.24);
+                  closedMouthOpacity = Math.min(1, closedMouthOpacity + 0.24); updateCompositeTexture();
+                }
+                Object.assign(targetPose,{pitch:0,yaw:0,roll:0,x:0,y:0});
+                setStatus("Camera live · move into view for face tracking","warn");
               }
             } catch (_) {
               if (!trackerFailureShown) {
@@ -641,9 +641,55 @@
       }
 
       function animationLoop(now) {
-        trackVideoFrame(now);
-        applyFaceMotion(now);
+        trackVideoFrame(now); applyFaceMotion(now);
+        if (renderer && headMesh) {
+          const a=clamp(1-settings.smoothing,.035,.65);
+          headMesh.rotation.x += (currentPose.pitch*Math.PI/180-headMesh.rotation.x)*a;
+          headMesh.rotation.y += (currentPose.yaw*Math.PI/180-headMesh.rotation.y)*a;
+          headMesh.rotation.z += (currentPose.roll*Math.PI/180-headMesh.rotation.z)*a;
+          headMesh.position.x += (currentPose.x/110-headMesh.position.x)*a;
+          headMesh.position.y += (-currentPose.y/110-headMesh.position.y)*a;
+          headMesh.position.y += (smoothedVoice*.025+Math.sin(now/1000*1.65)*.004)*.12;
+          renderer.render(scene,camera3D);
+        }
         window.requestAnimationFrame(animationLoop);
+      }
+
+      function updateCompositeTexture() {
+        if (!compositeCanvas || !mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
+        const w=compositeCanvas.width,h=compositeCanvas.height,mx=w*settings.mouthX/100,my=h*settings.mouthY/100;
+        const mw=w*MOUTH_BASE_WIDTH/100,mh=h*MOUTH_BASE_HEIGHT/100;
+        compositeContext.clearRect(0,0,w,h); compositeContext.drawImage(mascotCanvas,0,0,w,h);
+        if (faceVisible && webcamOpacity>.01) {
+          compositeContext.save(); compositeContext.globalAlpha=webcamOpacity;
+          compositeContext.drawImage(mouthCanvas,mx-mw/2,my-mh/2,mw,mh); compositeContext.restore();
+        } else if (closedMouthOpacity>.01) {
+          compositeContext.save(); compositeContext.globalAlpha=closedMouthOpacity;
+          compositeContext.fillStyle="#171019"; compositeContext.beginPath();
+          compositeContext.ellipse(mx,my,mw*.31,mh*.13,0,0,Math.PI*2); compositeContext.fill();
+          compositeContext.restore();
+        }
+        if(headTexture) headTexture.needsUpdate=true;
+      }
+
+      async function initializeThreeD() {
+        setStatus("Loading curved 3D mascot…","");
+        THREE=await import(THREE_CDN);
+        const canvas=document.getElementById("three-canvas");
+        renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true});
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2)); renderer.setSize(1024,1024,false);
+        renderer.setClearColor(0x000000,0); scene=new THREE.Scene();
+        camera3D=new THREE.PerspectiveCamera(35,1,.1,100); camera3D.position.set(0,0,4.3);
+        scene.add(new THREE.AmbientLight(0xffffff,2.1));
+        compositeCanvas=document.createElement("canvas"); compositeCanvas.width=1024; compositeCanvas.height=1024;
+        compositeContext=compositeCanvas.getContext("2d",{alpha:true});
+        headTexture=new THREE.CanvasTexture(compositeCanvas); headTexture.colorSpace=THREE.SRGBColorSpace;
+        const geometry=new THREE.PlaneGeometry(2.35,2.35,72,72),p=geometry.attributes.position;
+        for(let i=0;i<p.count;i++){const x=p.getX(i)/1.175,y=p.getY(i)/1.175;const r=Math.min(.98,x*x*.42+y*y*.16);p.setZ(i,.48*(1-Math.sqrt(Math.max(.02,1-r))));}
+        geometry.computeVertexNormals();
+        const material=new THREE.MeshStandardMaterial({map:headTexture,transparent:true,roughness:.88,metalness:.02,side:THREE.DoubleSide});
+        headMesh=new THREE.Mesh(geometry,material);scene.add(headMesh); updateCompositeTexture();
+        setStatus("Curved 3D head ready · starting camera","good");
       }
 
       async function createFaceLandmarker() {
@@ -742,9 +788,7 @@
 
       mascotImage = new Image();
       mascotImage.onload = drawMascotWithMouthOpening;
-      mascotImage.onerror = function () {
-        setStatus("Could not load nug-mascot.png", "warn");
-      };
+      mascotImage.onerror = function () { setStatus("Could not load nug-mascot.png","warn"); };
       mascotImage.src = "./nug-mascot.png";
 
       window.addEventListener("pointerdown", function () {
@@ -753,7 +797,7 @@
         }
       }, { passive: true });
 
-      window.requestAnimationFrame(animationLoop);
+      initializeThreeD().then(function(){window.requestAnimationFrame(animationLoop);}).catch(function(){setStatus("3D renderer failed · check WebGL/network","warn");});
       startCameraAndMicrophone();
     })();
   </script>
