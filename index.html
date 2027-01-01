@@ -383,6 +383,26 @@
         context.restore();
       }
 
+      function paintSoftMouthMask(context, centerX, centerY, radiusX, radiusY, canvasWidth, canvasHeight) {
+        context.save();
+        context.translate(centerX, centerY);
+        context.scale(radiusX, radiusY);
+        const gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+        gradient.addColorStop(0, "rgba(0,0,0,1)");
+        gradient.addColorStop(0.78, "rgba(0,0,0,0.96)");
+        gradient.addColorStop(1, "rgba(0,0,0,0)");
+        context.fillStyle = gradient;
+        // Apply transparent mask pixels across the entire layer, not only
+        // inside the ellipse's path bounds.
+        context.fillRect(
+          -centerX / radiusX,
+          -centerY / radiusY,
+          canvasWidth / radiusX,
+          canvasHeight / radiusY
+        );
+        context.restore();
+      }
+
       function drawMascotWithMouthOpening() {
         if (!mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
         const width = mascotImage.naturalWidth;
@@ -678,11 +698,10 @@
           mouthLayerContext.clearRect(0, 0, mouthLayerCanvas.width, mouthLayerCanvas.height);
           mouthLayerContext.drawImage(mouthCanvas, left, top, mouthWidth, mouthHeight);
           mouthLayerContext.globalCompositeOperation = "destination-in";
-          paintSoftMouthGradient(mouthLayerContext, mx, my, radiusX, radiusY, [
-            [0, "rgba(0,0,0,1)"],
-            [0.78, "rgba(0,0,0,0.96)"],
-            [1, "rgba(0,0,0,0)"]
-          ]);
+          paintSoftMouthMask(
+            mouthLayerContext, mx, my, radiusX, radiusY,
+            mouthLayerCanvas.width, mouthLayerCanvas.height
+          );
           mouthLayerContext.restore();
 
           compositeContext.globalAlpha = webcamOpacity;
