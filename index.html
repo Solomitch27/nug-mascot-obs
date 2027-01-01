@@ -411,11 +411,14 @@
         // Preserve the isolated cap PNG's native proportions. Its wider,
         // correctly fitted silhouette covers the previous cap without
         // stretching the swirled crown or curved brim.
-        const hatWidth = width * 0.66;
+        // Slightly enlarge and lower the cap so its swirled texture runs
+        // behind the headband far enough to hide the original dark wedge.
+        // The original headband is repainted afterward as the topmost layer.
+        const hatWidth = width * 0.68;
         const hatHeight = hatWidth *
           (psychedelicHatImage.naturalHeight / psychedelicHatImage.naturalWidth);
         const hatX = (width - hatWidth) / 2;
-        const hatY = -height * 0.035;
+        const hatY = -height * 0.018;
 
         mascotContext.save();
         mascotContext.globalCompositeOperation = "source-over";
