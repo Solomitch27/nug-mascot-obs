@@ -376,6 +376,7 @@
 
       const SETTINGS_KEY = "nug-mascot-obs-face-calibration-v2";
       const LEGACY_SETTINGS_KEY = "nug-mascot-obs-calibration-v1";
+      const EYE_TRACKING_MIGRATION_KEY = "solo-nug-eye-tracking-visible-v1";
       const PANEL_STATE_KEY = "nug-mascot-obs-panel-collapsed-v1";
       const DEFAULTS = {
         mouthX: 50.6,
@@ -384,7 +385,7 @@
         mouthTrackingSensitivity: 1,
         eyeTrackingSensitivity: 1.25,
         mouthStyle: "clean",
-        eyeStyle: "none",
+        eyeStyle: "googly",
         eyeX: 50.6,
         eyeY: 43.5,
         eyeSize: 1,
@@ -585,6 +586,18 @@
             (Number.isFinite(saved.sensitivity) ? saved.sensitivity : DEFAULTS.micBounce), 0, 2.5);
         } catch (_) {
           settings = Object.assign({}, DEFAULTS);
+        }
+
+        // Older builds defaulted to "none", which prevented the animated
+        // eye layer from being drawn at all. Migrate that old default once,
+        // while preserving any eye style the user selected after this update.
+        try {
+          if (localStorage.getItem(EYE_TRACKING_MIGRATION_KEY) !== "1") {
+            if (settings.eyeStyle === "none") settings.eyeStyle = "googly";
+            localStorage.setItem(EYE_TRACKING_MIGRATION_KEY, "1");
+          }
+        } catch (_) {
+          if (settings.eyeStyle === "none") settings.eyeStyle = "googly";
         }
       }
 
@@ -1422,28 +1435,54 @@
         const mouthWidthRatio = distance2D(mouthLeft, mouthRight) / faceWidth;
         const mouthOpenRatio = distance2D(upperLip, lowerLip) / faceWidth;
 
+        // FaceLandmarker x/y values are independently normalized to the video
+        // width and height. Convert y into x-space before comparing eye axes,
+        // eyelid gaps, or projected iris positions.
+        const imageAspect = webcam.videoWidth > 0 && webcam.videoHeight > 0
+          ? webcam.videoWidth / webcam.videoHeight
+          : (16 / 9);
+
         const eyeMetrics = function (leftCorner, rightCorner, upperLidIndex, lowerLidIndex, irisIndex) {
           const a = landmarks[leftCorner], b = landmarks[rightCorner];
-          const width = Math.max(0.0001, distance2D(a, b));
+          const axisX = b.x - a.x;
+          const axisY = (b.y - a.y) / imageAspect;
+          const width = Math.max(0.0001, Math.hypot(axisX, axisY));
+          const axisUnitX = axisX / width;
+          const axisUnitY = axisY / width;
           const upperLid = landmarks[upperLidIndex];
           const lowerLid = landmarks[lowerLidIndex];
-          const eyeHeight = Math.max(0.002, Math.abs(lowerLid.y - upperLid.y));
+          const eyeHeight = Math.abs(lowerLid.y - upperLid.y) / imageAspect;
+          const eyeOpenRatio = eyeHeight / width;
+          // Fully open eyes sit above this ratio; a narrowing lid gap ramps
+          // blink smoothly to 1 without coupling the two eyes together.
+          const blink = clamp((0.225 - eyeOpenRatio) / 0.15, 0, 1);
           const eyeCenterX = (a.x + b.x) / 2;
           const eyeCenterY = (upperLid.y + lowerLid.y) / 2;
-          const blink = clamp((0.19 - eyeHeight / width) / 0.12, 0, 1);
           let gazeX = 0, gazeY = 0;
-          // Tasks Vision FaceLandmarker emits 478 landmarks; 468/473 are iris centers.
+
+          // Tasks Vision FaceLandmarker's 478-point model contains the iris
+          // centers at 468 (eye 33/133) and 473 (eye 362/263).
           if (landmarks.length >= 478 && landmarks[468] && landmarks[473] && landmarks[irisIndex]) {
             const iris = landmarks[irisIndex];
-            gazeX = clamp((iris.x - eyeCenterX) / (width * 0.27), -1, 1);
-            gazeY = clamp((iris.y - eyeCenterY) / (eyeHeight * 0.58), -1, 1);
+            const irisOffsetX = iris.x - eyeCenterX;
+            const irisOffsetY = (iris.y - eyeCenterY) / imageAspect;
+            const alongEye = (irisOffsetX * axisUnitX + irisOffsetY * axisUnitY) / width;
+            const acrossEye = (-irisOffsetX * axisUnitY + irisOffsetY * axisUnitX) / width;
+            gazeX = clamp(alongEye / 0.18, -1, 1);
+            gazeY = clamp(acrossEye / 0.085, -1, 1);
+
+            // Suppress iris jitter as the lid closes; the eyelid animation
+            // remains fully independent for left-eye and right-eye winks.
+            const irisVisibility = 1 - blink * 0.78;
+            gazeX *= irisVisibility;
+            gazeY *= irisVisibility;
           }
           return { gazeX:gazeX, gazeY:gazeY, blink:blink };
         };
+
         const leftEye = eyeMetrics(33, 133, 159, 145, 468);
         const rightEye = eyeMetrics(362, 263, 386, 374, 473);
-
-              const gazeX = (leftEye.gazeX + rightEye.gazeX) / 2;
+        const gazeX = (leftEye.gazeX + rightEye.gazeX) / 2;
         const gazeY = (leftEye.gazeY + rightEye.gazeY) / 2;
         const blink = Math.max(leftEye.blink, rightEye.blink);
 
@@ -1480,12 +1519,16 @@
         currentPose.y = lerp(currentPose.y, targetPose.y, amount);
 
         const mouthAmount = clamp((1 - settings.smoothing) * settings.mouthTrackingSensitivity * 0.9, 0.035, 0.55);
-        const eyeAmount = clamp((1 - settings.smoothing) * 0.9, 0.035, 0.42);
+        const gazeAmount = clamp((1 - settings.smoothing) * 1.35, 0.06, 0.56);
+        const blinkAmount = clamp((1 - settings.smoothing) * 2.8, 0.30, 0.88);
         ["mouthOpen", "mouthWidth", "smile"].forEach(function (key) {
           currentFaceMetrics[key] = lerp(currentFaceMetrics[key], targetFaceMetrics[key], mouthAmount);
         });
-        ["gazeX", "gazeY", "blink", "leftGazeX", "leftGazeY", "rightGazeX", "rightGazeY", "leftBlink", "rightBlink"].forEach(function (key) {
-          currentFaceMetrics[key] = lerp(currentFaceMetrics[key], targetFaceMetrics[key], eyeAmount);
+        ["gazeX", "gazeY", "leftGazeX", "leftGazeY", "rightGazeX", "rightGazeY"].forEach(function (key) {
+          currentFaceMetrics[key] = lerp(currentFaceMetrics[key], targetFaceMetrics[key], gazeAmount);
+        });
+        ["blink", "leftBlink", "rightBlink"].forEach(function (key) {
+          currentFaceMetrics[key] = lerp(currentFaceMetrics[key], targetFaceMetrics[key], blinkAmount);
         });
       }
 
