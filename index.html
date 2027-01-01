@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <meta name="theme-color" content="#101116" />
-  <title>Solo Nug Mascot — OBS Webcam Overlay</title>
+  <title>Solo Nug Mascot — Face Tracking OBS Overlay</title>
   <style>
     :root {
       color-scheme: dark;
-      --panel-bg: rgba(13, 15, 21, 0.94);
+      --panel-bg: rgba(13, 15, 21, 0.95);
       --panel-border: rgba(255, 255, 255, 0.14);
       --accent: #a78bfa;
       --text: #f6f3ff;
@@ -36,23 +36,28 @@
       position: relative;
       display: grid;
       place-items: center;
-      width: 100vw;
-      height: 100vh;
+      width: min(100vw, 100vh);
+      height: min(100vw, 100vh);
+      overflow: visible;
       background: transparent;
-      overflow: hidden;
+      perspective: 1000px;
+      perspective-origin: 50% 48%;
     }
     #artwork {
       position: relative;
-      width: min(96vw, 96vh);
-      height: min(96vw, 96vh);
+      width: 100%;
+      height: 100%;
       flex: none;
+      overflow: visible;
       background: transparent;
       transform-origin: center center;
+      transform-style: preserve-3d;
       will-change: transform;
+      backface-visibility: hidden;
     }
 
-    /* Webcam mouth sits behind the mascot. Its mirrored video is visible only
-       through the matching feathered opening punched from the mascot canvas. */
+    /* Layer 1: the webcam crop. The webcam source is cropped around the
+       detected lips, mirrored, and feathered into the mascot's mouth opening. */
     #mouth-window {
       position: absolute;
       z-index: 1;
@@ -63,27 +68,35 @@
       transform: translate(-50%, -50%);
       overflow: hidden;
       background: transparent;
-      -webkit-mask-image: radial-gradient(ellipse at center, #000 0%, #000 calc(100% - var(--feather)), transparent 100%);
-      mask-image: radial-gradient(ellipse at center, #000 0%, #000 calc(100% - var(--feather)), transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse at center, #000 0%, #000 76%, transparent 100%);
+      mask-image: radial-gradient(ellipse at center, #000 0%, #000 76%, transparent 100%);
       -webkit-mask-repeat: no-repeat;
       mask-repeat: no-repeat;
-      --feather: 24%;
       -webkit-mask-size: 100% 100%;
       mask-size: 100% 100%;
       pointer-events: none;
     }
-    #webcam {
+    #mouth-feed {
       display: block;
       width: 100%;
       height: 100%;
-      object-fit: cover;
-      object-position: center center;
-      transform: scaleX(-1);
       background: transparent;
     }
 
-    /* The canvas preserves the PNG's alpha and cuts a feathered mouth opening
-       from it so the live webcam layer beneath can show through. */
+    /* Hidden source video remains live for MediaPipe and audio analysis. */
+    #camera-source {
+      position: fixed;
+      left: -4px;
+      top: -4px;
+      width: 2px;
+      height: 2px;
+      opacity: 0;
+      pointer-events: none;
+      object-fit: cover;
+    }
+
+    /* Layer 2: original mascot PNG with a matching feathered mouth opening
+       punched out at runtime, allowing the live mouth crop beneath to show. */
     #mascot-canvas {
       position: absolute;
       z-index: 2;
@@ -101,7 +114,7 @@
       z-index: 20;
       left: 50%;
       bottom: max(12px, env(safe-area-inset-bottom));
-      width: min(640px, calc(100vw - 24px));
+      width: min(680px, calc(100vw - 24px));
       padding: 14px 16px 12px;
       border: 1px solid var(--panel-border);
       border-radius: 16px;
@@ -135,7 +148,7 @@
       text-transform: uppercase;
     }
     #status {
-      max-width: 65%;
+      max-width: 66%;
       color: var(--muted);
       font-size: 11px;
       text-align: right;
@@ -203,49 +216,56 @@
   </style>
 </head>
 <body>
-  <main id="stage" aria-label="Transparent Solo Nug webcam mascot overlay">
+  <main id="stage" aria-label="Transparent 1024 by 1024 Solo Nug face-tracking overlay">
     <div id="artwork">
       <div id="mouth-window" aria-hidden="true">
-        <video id="webcam" autoplay muted playsinline></video>
+        <canvas id="mouth-feed" width="512" height="298"></canvas>
       </div>
       <canvas id="mascot-canvas" aria-label="Solo Nug mascot"></canvas>
     </div>
   </main>
 
-  <section id="calibration-panel" aria-label="Mascot webcam calibration">
+  <video id="camera-source" autoplay muted playsinline></video>
+
+  <section id="calibration-panel" aria-label="Face tracking and mouth calibration">
     <div class="panel-heading">
-      <strong>Solo Nug · Calibration</strong>
-      <span id="status" class="warn">Starting camera and microphone…</span>
+      <strong>Solo Nug · Face Tracking</strong>
+      <span id="status" class="warn">Starting camera and tracker…</span>
     </div>
     <div class="calibration-grid">
       <div class="control">
-        <label for="mouth-x">Mouth X position</label>
+        <label for="mouth-x">Mouth X</label>
         <output id="mouth-x-value" for="mouth-x">50.6%</output>
         <input id="mouth-x" type="range" min="42" max="59" step="0.1" value="50.6" />
       </div>
       <div class="control">
-        <label for="mouth-y">Mouth Y position</label>
+        <label for="mouth-y">Mouth Y</label>
         <output id="mouth-y-value" for="mouth-y">61.5%</output>
         <input id="mouth-y" type="range" min="55" max="68" step="0.1" value="61.5" />
       </div>
       <div class="control">
-        <label for="mouth-zoom">Mouth zoom / scale</label>
+        <label for="mouth-zoom">Mouth Zoom</label>
         <output id="mouth-zoom-value" for="mouth-zoom">1.00×</output>
-        <input id="mouth-zoom" type="range" min="0.65" max="1.65" step="0.01" value="1" />
+        <input id="mouth-zoom" type="range" min="0.65" max="2.4" step="0.01" value="1" />
       </div>
       <div class="control">
-        <label for="mouth-feather">Oval edge feather</label>
-        <output id="mouth-feather-value" for="mouth-feather">24%</output>
-        <input id="mouth-feather" type="range" min="8" max="48" step="1" value="24" />
+        <label for="head-sensitivity">Head Tracking Sensitivity</label>
+        <output id="head-sensitivity-value" for="head-sensitivity">1.00×</output>
+        <input id="head-sensitivity" type="range" min="0.35" max="2" step="0.05" value="1" />
       </div>
       <div class="control">
-        <label for="mic-sensitivity">Mic bounce sensitivity</label>
-        <output id="mic-sensitivity-value" for="mic-sensitivity">1.35×</output>
-        <input id="mic-sensitivity" type="range" min="0.2" max="3" step="0.05" value="1.35" />
+        <label for="smoothing">Smoothing</label>
+        <output id="smoothing-value" for="smoothing">0.78</output>
+        <input id="smoothing" type="range" min="0.35" max="0.95" step="0.01" value="0.78" />
+      </div>
+      <div class="control">
+        <label for="mic-bounce">Mic Bounce</label>
+        <output id="mic-bounce-value" for="mic-bounce">1.10×</output>
+        <input id="mic-bounce" type="range" min="0" max="2.5" step="0.05" value="1.1" />
       </div>
     </div>
     <div class="panel-footer">
-      <span>Move the mouse to show this panel · settings save automatically</span>
+      <span>Hover to show · ?setup=1 pins this panel · settings save automatically</span>
       <button id="reset-settings" type="button">Reset</button>
     </div>
   </section>
@@ -254,39 +274,49 @@
     (function () {
       "use strict";
 
-      const SETTINGS_KEY = "nug-mascot-obs-calibration-v1";
+      const SETTINGS_KEY = "nug-mascot-obs-face-calibration-v2";
+      const LEGACY_SETTINGS_KEY = "nug-mascot-obs-calibration-v1";
       const DEFAULTS = {
-        x: 50.6,
-        y: 61.5,
-        zoom: 1,
-        feather: 24,
-        sensitivity: 1.35
+        mouthX: 50.6,
+        mouthY: 61.5,
+        mouthZoom: 1,
+        headSensitivity: 1,
+        smoothing: 0.78,
+        micBounce: 1.1
       };
       const MOUTH_BASE_WIDTH = 19.8;
       const MOUTH_BASE_HEIGHT = 11.5;
+      const MOUTH_CROP_ASPECT = MOUTH_BASE_WIDTH / MOUTH_BASE_HEIGHT;
+      const MOUTH_FEATHER = 24;
+      const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm";
+      const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 
       const body = document.body;
       const artwork = document.getElementById("artwork");
-      const canvas = document.getElementById("mascot-canvas");
-      const webcam = document.getElementById("webcam");
+      const mascotCanvas = document.getElementById("mascot-canvas");
+      const mascotContext = mascotCanvas.getContext("2d", { alpha: true });
+      const mouthCanvas = document.getElementById("mouth-feed");
+      const mouthContext = mouthCanvas.getContext("2d", { alpha: true });
       const mouthWindow = document.getElementById("mouth-window");
+      const webcam = document.getElementById("camera-source");
       const status = document.getElementById("status");
-      const context = canvas.getContext("2d", { alpha: true });
       const setupMode = new URLSearchParams(window.location.search).get("setup") === "1";
 
       const controls = {
-        x: document.getElementById("mouth-x"),
-        y: document.getElementById("mouth-y"),
-        zoom: document.getElementById("mouth-zoom"),
-        feather: document.getElementById("mouth-feather"),
-        sensitivity: document.getElementById("mic-sensitivity")
+        mouthX: document.getElementById("mouth-x"),
+        mouthY: document.getElementById("mouth-y"),
+        mouthZoom: document.getElementById("mouth-zoom"),
+        headSensitivity: document.getElementById("head-sensitivity"),
+        smoothing: document.getElementById("smoothing"),
+        micBounce: document.getElementById("mic-bounce")
       };
       const outputs = {
-        x: document.getElementById("mouth-x-value"),
-        y: document.getElementById("mouth-y-value"),
-        zoom: document.getElementById("mouth-zoom-value"),
-        feather: document.getElementById("mouth-feather-value"),
-        sensitivity: document.getElementById("mic-sensitivity-value")
+        mouthX: document.getElementById("mouth-x-value"),
+        mouthY: document.getElementById("mouth-y-value"),
+        mouthZoom: document.getElementById("mouth-zoom-value"),
+        headSensitivity: document.getElementById("head-sensitivity-value"),
+        smoothing: document.getElementById("smoothing-value"),
+        micBounce: document.getElementById("mic-bounce-value")
       };
 
       let settings = Object.assign({}, DEFAULTS);
@@ -295,11 +325,24 @@
       let audioContext = null;
       let analyser = null;
       let analyserBuffer = null;
+      let faceLandmarker = null;
+      let lastVideoTime = -1;
+      let lastTimestamp = 0;
       let smoothedVoice = 0;
       let hideControlsTimer = null;
+      let faceDetected = false;
+      let trackerReady = false;
+      let trackerFailureShown = false;
+
+      const targetPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
+      const currentPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
 
       function clamp(value, min, max) {
         return Math.min(max, Math.max(min, value));
+      }
+
+      function lerp(from, to, amount) {
+        return from + (to - from) * amount;
       }
 
       function setStatus(message, kind) {
@@ -309,12 +352,23 @@
 
       function loadSettings() {
         try {
-          const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
-          settings.x = clamp(Number.isFinite(saved.x) ? saved.x : DEFAULTS.x, 42, 59);
-          settings.y = clamp(Number.isFinite(saved.y) ? saved.y : DEFAULTS.y, 55, 68);
-          settings.zoom = clamp(Number.isFinite(saved.zoom) ? saved.zoom : DEFAULTS.zoom, 0.65, 1.65);
-          settings.feather = clamp(Number.isFinite(saved.feather) ? saved.feather : DEFAULTS.feather, 8, 48);
-          settings.sensitivity = clamp(Number.isFinite(saved.sensitivity) ? saved.sensitivity : DEFAULTS.sensitivity, 0.2, 3);
+          const saved = JSON.parse(
+            localStorage.getItem(SETTINGS_KEY) ||
+            localStorage.getItem(LEGACY_SETTINGS_KEY) ||
+            "{}"
+          );
+          settings.mouthX = clamp(Number.isFinite(saved.mouthX) ? saved.mouthX :
+            (Number.isFinite(saved.x) ? saved.x : DEFAULTS.mouthX), 42, 59);
+          settings.mouthY = clamp(Number.isFinite(saved.mouthY) ? saved.mouthY :
+            (Number.isFinite(saved.y) ? saved.y : DEFAULTS.mouthY), 55, 68);
+          settings.mouthZoom = clamp(Number.isFinite(saved.mouthZoom) ? saved.mouthZoom :
+            (Number.isFinite(saved.zoom) ? saved.zoom : DEFAULTS.mouthZoom), 0.65, 2.4);
+          settings.headSensitivity = clamp(Number.isFinite(saved.headSensitivity) ?
+            saved.headSensitivity : DEFAULTS.headSensitivity, 0.35, 2);
+          settings.smoothing = clamp(Number.isFinite(saved.smoothing) ?
+            saved.smoothing : DEFAULTS.smoothing, 0.35, 0.95);
+          settings.micBounce = clamp(Number.isFinite(saved.micBounce) ? saved.micBounce :
+            (Number.isFinite(saved.sensitivity) ? saved.sensitivity : DEFAULTS.micBounce), 0, 2.5);
         } catch (_) {
           settings = Object.assign({}, DEFAULTS);
         }
@@ -324,7 +378,7 @@
         try {
           localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
         } catch (_) {
-          setStatus("Settings could not be saved in this browser", "warn");
+          setStatus("Browser storage is unavailable; settings may not persist", "warn");
         }
       }
 
@@ -332,62 +386,54 @@
         Object.keys(controls).forEach(function (key) {
           controls[key].value = String(settings[key]);
         });
-        outputs.x.textContent = settings.x.toFixed(1) + "%";
-        outputs.y.textContent = settings.y.toFixed(1) + "%";
-        outputs.zoom.textContent = settings.zoom.toFixed(2) + "×";
-        outputs.feather.textContent = Math.round(settings.feather) + "%";
-        outputs.sensitivity.textContent = settings.sensitivity.toFixed(2) + "×";
+        outputs.mouthX.textContent = settings.mouthX.toFixed(1) + "%";
+        outputs.mouthY.textContent = settings.mouthY.toFixed(1) + "%";
+        outputs.mouthZoom.textContent = settings.mouthZoom.toFixed(2) + "×";
+        outputs.headSensitivity.textContent = settings.headSensitivity.toFixed(2) + "×";
+        outputs.smoothing.textContent = settings.smoothing.toFixed(2);
+        outputs.micBounce.textContent = settings.micBounce.toFixed(2) + "×";
       }
 
       function drawMascotWithMouthOpening() {
         if (!mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
-
         const width = mascotImage.naturalWidth;
         const height = mascotImage.naturalHeight;
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width;
-          canvas.height = height;
+        if (mascotCanvas.width !== width || mascotCanvas.height !== height) {
+          mascotCanvas.width = width;
+          mascotCanvas.height = height;
         }
 
-        context.clearRect(0, 0, width, height);
-        context.globalCompositeOperation = "source-over";
-        context.drawImage(mascotImage, 0, 0, width, height);
+        mascotContext.clearRect(0, 0, width, height);
+        mascotContext.globalCompositeOperation = "source-over";
+        mascotContext.drawImage(mascotImage, 0, 0, width, height);
 
-        const mouthWidth = width * (MOUTH_BASE_WIDTH * settings.zoom / 100);
-        const mouthHeight = height * (MOUTH_BASE_HEIGHT * settings.zoom / 100);
-        const centerX = width * settings.x / 100;
-        const centerY = height * settings.y / 100;
-        const radiusX = mouthWidth / 2;
-        const radiusY = mouthHeight / 2;
-        const feather = settings.feather / 100;
-        const solidEdge = clamp(1 - feather, 0.1, 0.98);
+        const radiusX = width * (MOUTH_BASE_WIDTH / 100) / 2;
+        const radiusY = height * (MOUTH_BASE_HEIGHT / 100) / 2;
+        const centerX = width * settings.mouthX / 100;
+        const centerY = height * settings.mouthY / 100;
+        const solidEdge = clamp(1 - MOUTH_FEATHER / 100, 0.1, 0.98);
 
-        context.save();
-        context.globalCompositeOperation = "destination-out";
-        context.translate(centerX, centerY);
-        context.scale(radiusX, radiusY);
-        const gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
-        gradient.addColorStop(0, "rgba(0, 0, 0, 1)");
-        gradient.addColorStop(solidEdge, "rgba(0, 0, 0, 1)");
-        gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
-        context.fillStyle = gradient;
-        context.beginPath();
-        context.arc(0, 0, 1, 0, Math.PI * 2);
-        context.fill();
-        context.restore();
-        context.globalCompositeOperation = "source-over";
+        mascotContext.save();
+        mascotContext.globalCompositeOperation = "destination-out";
+        mascotContext.translate(centerX, centerY);
+        mascotContext.scale(radiusX, radiusY);
+        const gradient = mascotContext.createRadialGradient(0, 0, 0, 0, 0, 1);
+        gradient.addColorStop(0, "rgba(0,0,0,1)");
+        gradient.addColorStop(solidEdge, "rgba(0,0,0,1)");
+        gradient.addColorStop(1, "rgba(0,0,0,0)");
+        mascotContext.fillStyle = gradient;
+        mascotContext.beginPath();
+        mascotContext.arc(0, 0, 1, 0, Math.PI * 2);
+        mascotContext.fill();
+        mascotContext.restore();
+        mascotContext.globalCompositeOperation = "source-over";
       }
 
-      function applyLayout() {
-        const mouthWidth = MOUTH_BASE_WIDTH * settings.zoom;
-        const mouthHeight = MOUTH_BASE_HEIGHT * settings.zoom;
-
-        mouthWindow.style.left = settings.x + "%";
-        mouthWindow.style.top = settings.y + "%";
-        mouthWindow.style.width = mouthWidth + "%";
-        mouthWindow.style.height = mouthHeight + "%";
-        mouthWindow.style.setProperty("--feather", settings.feather + "%");
-
+      function applyMouthLayout() {
+        mouthWindow.style.left = settings.mouthX + "%";
+        mouthWindow.style.top = settings.mouthY + "%";
+        mouthWindow.style.width = MOUTH_BASE_WIDTH + "%";
+        mouthWindow.style.height = MOUTH_BASE_HEIGHT + "%";
         drawMascotWithMouthOpening();
         syncControls();
       }
@@ -395,7 +441,7 @@
       function updateSetting(key, value) {
         settings[key] = Number(value);
         saveSettings();
-        applyLayout();
+        applyMouthLayout();
       }
 
       Object.keys(controls).forEach(function (key) {
@@ -407,7 +453,7 @@
       document.getElementById("reset-settings").addEventListener("click", function () {
         settings = Object.assign({}, DEFAULTS);
         saveSettings();
-        applyLayout();
+        applyMouthLayout();
       });
 
       function showCalibrationPanel() {
@@ -427,20 +473,103 @@
         window.addEventListener("keydown", showCalibrationPanel);
       }
 
-      loadSettings();
-      syncControls();
+      function getLandmarkPose(landmarks, matrices) {
+        let pitch = 0;
+        let yaw = 0;
+        let roll = 0;
+        const matrix = matrices && matrices.length ? matrices[0] : null;
+        const data = matrix && matrix.data ? Array.from(matrix.data) : null;
 
-      mascotImage = new Image();
-      mascotImage.onload = function () {
-        drawMascotWithMouthOpening();
-      };
-      mascotImage.onerror = function () {
-        setStatus("Could not load nug-mascot.png", "warn");
-      };
-      mascotImage.src = "./nug-mascot.png";
+        if (data && data.length >= 16) {
+          // MediaPipe supplies a 4x4 canonical-to-observed matrix as a
+          // column-major array. Extract its XYZ Euler angles for CSS rotation.
+          const m11 = data[0], m12 = data[4], m13 = data[8];
+          const m21 = data[1], m22 = data[5], m23 = data[9];
+          const m32 = data[6], m33 = data[10];
+          const clamped = clamp(m13, -1, 1);
+          yaw = Math.asin(clamped);
+          if (Math.abs(m13) < 0.9999999) {
+            pitch = Math.atan2(-m23, m33);
+            roll = Math.atan2(-m12, m11);
+          } else {
+            pitch = Math.atan2(m32, m22);
+            roll = 0;
+          }
+        } else {
+          // Landmark fallback keeps the mascot responsive if a runtime
+          // returns landmarks but omits the optional transformation matrix.
+          const eyeLeft = landmarks[33];
+          const eyeRight = landmarks[263];
+          const nose = landmarks[1];
+          const chin = landmarks[152];
+          const forehead = landmarks[10];
+          const cheekLeft = landmarks[234];
+          const cheekRight = landmarks[454];
+          const midEyeX = (eyeLeft.x + eyeRight.x) / 2;
+          const midEyeY = (eyeLeft.y + eyeRight.y) / 2;
+          const faceWidth = Math.max(0.08, Math.abs(cheekRight.x - cheekLeft.x));
+          const faceHeight = Math.max(0.12, Math.abs(chin.y - forehead.y));
+          const eyeToNose = (nose.y - midEyeY) / faceHeight;
+          roll = Math.atan2(eyeRight.y - eyeLeft.y, eyeRight.x - eyeLeft.x);
+          yaw = clamp((nose.x - midEyeX) / (faceWidth * 0.5), -0.8, 0.8) * 0.55;
+          pitch = clamp((eyeToNose - 0.34) * 2.0, -0.55, 0.55);
+        }
+
+        const degrees = 180 / Math.PI;
+        const sensitivity = settings.headSensitivity;
+        const centerX = (landmarks[234].x + landmarks[454].x) / 2;
+        const centerY = (landmarks[10].y + landmarks[152].y) / 2;
+
+        // Webcam video is mirrored for the viewer, so horizontal head
+        // rotations are mirrored as well.
+        return {
+          pitch: clamp(pitch * degrees * sensitivity, -20, 20),
+          yaw: clamp(-yaw * degrees * sensitivity, -24, 24),
+          roll: clamp(-roll * degrees * sensitivity, -18, 18),
+          x: clamp((centerX - 0.5) * 42 * sensitivity, -22, 22),
+          y: clamp((centerY - 0.5) * 34 * sensitivity, -18, 18)
+        };
+      }
+
+      function renderMouthCrop(landmarks) {
+        if (webcam.readyState < 2 || !webcam.videoWidth || !webcam.videoHeight) return;
+        const width = webcam.videoWidth;
+        const height = webcam.videoHeight;
+        let centerX = width * 0.5;
+        let centerY = height * 0.55;
+        let cropWidth = width * 0.30;
+
+        if (landmarks && landmarks.length > 291) {
+          const lipLeft = landmarks[61];
+          const lipRight = landmarks[291];
+          const upperLip = landmarks[13];
+          const lowerLip = landmarks[14];
+          centerX = ((lipLeft.x + lipRight.x) / 2) * width;
+          centerY = ((upperLip.y + lowerLip.y) / 2) * height;
+          const lipWidth = Math.abs(lipRight.x - lipLeft.x) * width;
+          cropWidth = clamp(lipWidth * 2.35 / settings.mouthZoom, width * 0.15, width * 0.58);
+        } else {
+          cropWidth = clamp(cropWidth / settings.mouthZoom, width * 0.15, width * 0.58);
+        }
+
+        const cropHeight = Math.min(height * 0.88, cropWidth / MOUTH_CROP_ASPECT);
+        const sx = clamp(centerX - cropWidth / 2, 0, Math.max(0, width - cropWidth));
+        const sy = clamp(centerY - cropHeight / 2, 0, Math.max(0, height - cropHeight));
+
+        mouthContext.clearRect(0, 0, mouthCanvas.width, mouthCanvas.height);
+        mouthContext.save();
+        mouthContext.translate(mouthCanvas.width, 0);
+        mouthContext.scale(-1, 1);
+        mouthContext.drawImage(
+          webcam,
+          sx, sy, cropWidth, cropHeight,
+          0, 0, mouthCanvas.width, mouthCanvas.height
+        );
+        mouthContext.restore();
+      }
 
       function measureVoice() {
-        if (!analyser || !analyserBuffer) return 0;
+        if (!analyser || !analyserBuffer || settings.micBounce <= 0) return 0;
         analyser.getByteTimeDomainData(analyserBuffer);
         let sum = 0;
         for (let i = 0; i < analyserBuffer.length; i++) {
@@ -448,29 +577,105 @@
           sum += sample * sample;
         }
         const rms = Math.sqrt(sum / analyserBuffer.length);
-        const active = Math.max(0, rms - 0.018);
-        return clamp(active * settings.sensitivity * 7.5, 0, 1);
+        return clamp(Math.max(0, rms - 0.018) * settings.micBounce * 7.5, 0, 1);
       }
 
-      function animate(now) {
+      function applyFaceMotion(now) {
+        const smoothing = settings.smoothing;
+        const amount = clamp(1 - smoothing, 0.035, 0.65);
+
+        currentPose.pitch = lerp(currentPose.pitch, targetPose.pitch, amount);
+        currentPose.yaw = lerp(currentPose.yaw, targetPose.yaw, amount);
+        currentPose.roll = lerp(currentPose.roll, targetPose.roll, amount);
+        currentPose.x = lerp(currentPose.x, targetPose.x, amount);
+        currentPose.y = lerp(currentPose.y, targetPose.y, amount);
+
         const targetVoice = measureVoice();
         smoothedVoice += (targetVoice - smoothedVoice) * (targetVoice > smoothedVoice ? 0.32 : 0.12);
-
         const time = now / 1000;
-        const idleY = Math.sin(time * 1.72) * 1.7;
-        const idleTilt = Math.sin(time * 1.18) * 0.14;
-        const voiceY = smoothedVoice * 8.5;
-        const voiceTilt = smoothedVoice * 1.15;
-        const voiceScale = 1 + smoothedVoice * 0.006;
+        const idleFloat = Math.sin(time * 1.65) * 1.4;
+        const bounce = smoothedVoice * 8.5;
+        const tilt = smoothedVoice * 0.85;
 
         artwork.style.transform =
-          "translate3d(0, " + (-2 - idleY - voiceY).toFixed(2) + "px, 0) " +
-          "rotate(" + (idleTilt + voiceTilt).toFixed(3) + "deg) " +
-          "scale(" + voiceScale.toFixed(4) + ")";
-
-        window.requestAnimationFrame(animate);
+          "translate3d(" + (currentPose.x).toFixed(2) + "px, " +
+          (currentPose.y - idleFloat - bounce).toFixed(2) + "px, 0) " +
+          "rotateX(" + currentPose.pitch.toFixed(2) + "deg) " +
+          "rotateY(" + currentPose.yaw.toFixed(2) + "deg) " +
+          "rotateZ(" + (currentPose.roll + tilt).toFixed(2) + "deg) " +
+          "scale(" + (1 + smoothedVoice * 0.006).toFixed(4) + ")";
       }
-      window.requestAnimationFrame(animate);
+
+      function trackVideoFrame(now) {
+        if (webcam.readyState >= 2 && webcam.videoWidth > 0 && webcam.currentTime !== lastVideoTime) {
+          lastVideoTime = webcam.currentTime;
+          let landmarks = null;
+
+          if (faceLandmarker) {
+            try {
+              const timestamp = Math.max(now, lastTimestamp + 1);
+              lastTimestamp = timestamp;
+              const result = faceLandmarker.detectForVideo(webcam, timestamp);
+              if (result.faceLandmarks && result.faceLandmarks.length) {
+                landmarks = result.faceLandmarks[0];
+                Object.assign(targetPose, getLandmarkPose(landmarks, result.facialTransformationMatrixes));
+                if (!faceDetected) {
+                  faceDetected = true;
+                  setStatus("Face tracking active · camera + mic live", "good");
+                }
+              } else {
+                faceDetected = false;
+                Object.assign(targetPose, { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 });
+                setStatus("Camera live · move into view for face tracking", "warn");
+              }
+            } catch (_) {
+              if (!trackerFailureShown) {
+                trackerFailureShown = true;
+                setStatus("Face tracking paused · retrying next frame", "warn");
+              }
+            }
+          }
+
+          renderMouthCrop(landmarks);
+        }
+      }
+
+      function animationLoop(now) {
+        trackVideoFrame(now);
+        applyFaceMotion(now);
+        window.requestAnimationFrame(animationLoop);
+      }
+
+      async function createFaceLandmarker() {
+        setStatus("Loading MediaPipe Face Landmarker…", "");
+        const visionModule = await import(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0"
+        );
+        const vision = await visionModule.FilesetResolver.forVisionTasks(WASM_URL);
+        const baseOptions = { modelAssetPath: MODEL_URL, delegate: "GPU" };
+        const options = {
+          baseOptions: baseOptions,
+          runningMode: "VIDEO",
+          numFaces: 1,
+          outputFaceBlendshapes: false,
+          outputFacialTransformationMatrixes: true,
+          minFaceDetectionConfidence: 0.55,
+          minFacePresenceConfidence: 0.55,
+          minTrackingConfidence: 0.55
+        };
+
+        try {
+          faceLandmarker = await visionModule.FaceLandmarker.createFromOptions(vision, options);
+        } catch (_) {
+          // CPU fallback supports browser environments where the GPU delegate
+          // is not available or cannot initialize inside OBS Chromium.
+          options.baseOptions = { modelAssetPath: MODEL_URL, delegate: "CPU" };
+          faceLandmarker = await visionModule.FaceLandmarker.createFromOptions(vision, options);
+        }
+
+        trackerReady = true;
+        setStatus("Face Landmarker ready · looking for your face", "good");
+      }
 
       async function startCameraAndMicrophone() {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -479,29 +684,45 @@
         }
 
         try {
-          mediaStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          setStatus("Requesting camera + microphone…", "");
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              frameRate: { ideal: 30, max: 30 }
+            },
+            audio: true
+          });
           webcam.srcObject = mediaStream;
           await webcam.play();
+          renderMouthCrop(null);
 
           const AudioContextClass = window.AudioContext || window.webkitAudioContext;
           if (AudioContextClass) {
             try {
               audioContext = new AudioContextClass();
-              const source = audioContext.createMediaStreamSource(mediaStream);
+              const audioSource = audioContext.createMediaStreamSource(mediaStream);
               analyser = audioContext.createAnalyser();
               analyser.fftSize = 512;
               analyser.smoothingTimeConstant = 0.78;
               analyserBuffer = new Uint8Array(analyser.fftSize);
-              source.connect(analyser);
+              audioSource.connect(analyser);
               if (audioContext.state === "suspended") {
                 audioContext.resume().catch(function () {});
               }
-              setStatus("Camera + microphone live", "good");
             } catch (_) {
-              setStatus("Camera live · mic bounce unavailable", "warn");
+              analyser = null;
+              setStatus("Camera live · microphone analysis unavailable", "warn");
             }
-          } else {
-            setStatus("Camera live · Web Audio unavailable", "warn");
+          }
+
+          try {
+            await createFaceLandmarker();
+            if (audioContext && audioContext.state === "suspended") {
+              audioContext.resume().catch(function () {});
+            }
+          } catch (_) {
+            setStatus("Camera live · Face Landmarker could not load", "warn");
           }
         } catch (error) {
           const name = error && error.name ? error.name : "Permission error";
@@ -515,6 +736,24 @@
         }
       }
 
+      loadSettings();
+      syncControls();
+      applyMouthLayout();
+
+      mascotImage = new Image();
+      mascotImage.onload = drawMascotWithMouthOpening;
+      mascotImage.onerror = function () {
+        setStatus("Could not load nug-mascot.png", "warn");
+      };
+      mascotImage.src = "./nug-mascot.png";
+
+      window.addEventListener("pointerdown", function () {
+        if (audioContext && audioContext.state === "suspended") {
+          audioContext.resume().catch(function () {});
+        }
+      }, { passive: true });
+
+      window.requestAnimationFrame(animationLoop);
       startCameraAndMicrophone();
     })();
   </script>
