@@ -994,7 +994,13 @@
       });
 
       document.getElementById("reset-settings").addEventListener("click", function () {
-        settings = Object.assign({}, DEFAULTS); saveSettings(); syncControls(); applyMouthLayout();
+        window.clearTimeout(outfitResetHandle);
+        activeOutfit = "default";
+        settings = Object.assign({}, DEFAULTS);
+        saveSettings();
+        syncControls();
+        applyMouthLayout();
+        bridgeStatus.textContent = "Settings reset · local outfit presets ready.";
       });
       document.getElementById("copy-obs-link").addEventListener("click", async function () {
         const url = new URL(window.location.href); url.search = ""; url.hash = "";
