@@ -1315,11 +1315,12 @@
 
         // Only numeric landmark measurements reach the compositor. Video
         // pixels are never cropped, masked, sampled to a canvas, or drawn.
-        updateCompositeTexture(now);
       }
 
       function animationLoop(now) {
-        trackVideoFrame(now); applyFaceMotion(now);
+        trackVideoFrame(now);
+        applyFaceMotion(now);
+        updateCompositeTexture(now);
         if (renderer && headMesh) {
           const a=clamp(1-settings.smoothing,.035,.65);
           headMesh.rotation.x += (currentPose.pitch*Math.PI/180-headMesh.rotation.x)*a;
