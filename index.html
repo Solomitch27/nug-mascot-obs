@@ -695,6 +695,9 @@
         activeOutfit = key;
         settings.activeOutfit = key;
         settings.eyeStyle = preset.eyeStyle;
+        if (key === "vip") settings.mouthStyle = "grillz";
+        else if (key === "couchlock") settings.mouthStyle = "smoke";
+        else if (key === "default") settings.mouthStyle = "clean";
         if (key === "couchlock") {
           targetFaceMetrics.mouthOpen = Math.min(targetFaceMetrics.mouthOpen, 0.08);
           targetFaceMetrics.smile = Math.min(targetFaceMetrics.smile, -0.14);
@@ -1322,83 +1325,290 @@
         context.closePath();
       }
 
-      function drawCartoonMouth(context, now) {
+      function getMouthGeometry(now) {
         const w = compositeCanvas.width, h = compositeCanvas.height;
-        const cx = w * settings.mouthX / 100, cy = h * settings.mouthY / 100;
         const open = clamp(Math.max(currentFaceMetrics.mouthOpen, smoothedVoice * 0.42), 0, 1);
         const zoom = clamp(0.92 + (settings.mouthZoom - 0.65) * 0.145, 0.92, 1.55);
         const widthScale = clamp(currentFaceMetrics.mouthWidth, 0.72, 1.42);
-        const halfW = (w * MOUTH_WIDTH / 100 * zoom * widthScale) / 2;
-        const halfH = (h * MOUTH_HEIGHT / 100 * (0.14 + open * 1.2)) / 2;
-        const curve = currentFaceMetrics.smile * halfH * 0.58;
+        const laughFactor = settings.mouthStyle === "laugh" ? 1.26 : 1;
+        const halfW = (w * MOUTH_WIDTH / 100 * zoom * widthScale * laughFactor) / 2;
+        const halfH = (h * MOUTH_HEIGHT / 100 * (0.14 + open * (settings.mouthStyle === "laugh" ? 1.55 : 1.2))) / 2;
+        return {
+          w:w, h:h, cx:w * settings.mouthX / 100, cy:h * settings.mouthY / 100,
+          halfW:halfW, halfH:halfH, open:open,
+          smile:currentFaceMetrics.smile,
+          curve:currentFaceMetrics.smile * halfH * (settings.mouthStyle === "laugh" ? 0.95 : 0.58)
+        };
+      }
 
+      function traceMouthPath(context, g) {
+        context.beginPath();
+        context.moveTo(g.cx - g.halfW, g.cy);
+        context.bezierCurveTo(
+          g.cx - g.halfW * 0.55, g.cy - g.halfH * 0.64 - g.curve * 0.22,
+          g.cx + g.halfW * 0.55, g.cy - g.halfH * 0.64 - g.curve * 0.22,
+          g.cx + g.halfW, g.cy
+        );
+        context.bezierCurveTo(
+          g.cx + g.halfW * 0.58, g.cy + g.halfH * 0.86 + g.curve,
+          g.cx - g.halfW * 0.58, g.cy + g.halfH * 0.86 + g.curve,
+          g.cx - g.halfW, g.cy
+        );
+        context.closePath();
+      }
+
+      function drawMouthCavity(context, g, lipTop, lipBottom) {
         context.save();
-        const halo = context.createRadialGradient(cx, cy, 0, cx, cy, halfW * 1.45);
+        context.shadowColor = "rgba(6,2,12,0.48)";
+        context.shadowBlur = 5;
+        traceMouthPath(context, g);
+        const cavity = context.createRadialGradient(g.cx, g.cy, 1, g.cx, g.cy, g.halfW * 1.05);
+        cavity.addColorStop(0, "#040308");
+        cavity.addColorStop(0.68, "#100a14");
+        cavity.addColorStop(1, "#24142a");
+        context.fillStyle = cavity;
+        context.fill();
+        context.shadowBlur = 0;
+        const lips = context.createLinearGradient(g.cx, g.cy - g.halfH, g.cx, g.cy + g.halfH);
+        lips.addColorStop(0, lipTop);
+        lips.addColorStop(0.52, lipBottom);
+        lips.addColorStop(1, lipTop);
+        context.strokeStyle = lips;
+        context.lineWidth = Math.max(2, g.w * 0.0022);
+        context.stroke();
+        context.restore();
+      }
+
+      function drawCleanDefaultMouth(context, g) {
+        context.save();
+        const halo = context.createRadialGradient(g.cx, g.cy, 0, g.cx, g.cy, g.halfW * 1.45);
         halo.addColorStop(0, "rgba(5,3,8,0.24)");
         halo.addColorStop(0.68, "rgba(8,4,12,0.11)");
         halo.addColorStop(1, "rgba(8,4,12,0)");
         context.fillStyle = halo;
         context.beginPath();
-        context.ellipse(cx, cy + halfH * 0.12, halfW * 1.2, halfH * 1.8, 0, 0, Math.PI * 2);
+        context.ellipse(g.cx, g.cy + g.halfH * 0.12, g.halfW * 1.2, g.halfH * 1.8, 0, 0, Math.PI * 2);
         context.fill();
         context.restore();
 
+        drawMouthCavity(context, g, "rgba(199,105,154,0.28)", "rgba(74,32,78,0.7)");
         context.save();
-        context.globalCompositeOperation = "source-over";
-        context.shadowColor = "rgba(6,2,12,0.46)";
-        context.shadowBlur = 5;
-        context.beginPath();
-        context.moveTo(cx - halfW, cy);
-        context.bezierCurveTo(cx - halfW * 0.55, cy - halfH * 0.64 - curve * 0.22, cx + halfW * 0.55, cy - halfH * 0.64 - curve * 0.22, cx + halfW, cy);
-        context.bezierCurveTo(cx + halfW * 0.58, cy + halfH * 0.86 + curve, cx - halfW * 0.58, cy + halfH * 0.86 + curve, cx - halfW, cy);
-        context.closePath();
-        const interior = context.createRadialGradient(cx, cy, 1, cx, cy, halfW * 1.05);
-        interior.addColorStop(0, "#050409");
-        interior.addColorStop(0.72, "#100a14");
-        interior.addColorStop(1, "#211326");
-        context.fillStyle = interior;
-        context.fill();
-        context.shadowBlur = 0;
-
-        context.save();
+        traceMouthPath(context, g);
         context.clip();
-        if (open > 0.2) {
-          const teethHeight = halfH * 0.42 * clamp((open - 0.12) / 0.78, 0, 1);
-          const teethY = cy - halfH * 0.42;
-          traceRoundedRect(context, cx - halfW * 0.72, teethY, halfW * 1.44, teethHeight, Math.max(2, teethHeight * 0.22));
+        if (g.open > 0.2) {
+          const teethHeight = g.halfH * 0.42 * clamp((g.open - 0.12) / 0.78, 0, 1);
+          const teethY = g.cy - g.halfH * 0.42;
+          traceRoundedRect(context, g.cx - g.halfW * 0.72, teethY, g.halfW * 1.44, teethHeight, Math.max(2, teethHeight * 0.22));
           const teeth = context.createLinearGradient(0, teethY, 0, teethY + teethHeight);
           teeth.addColorStop(0, "#fffef4");
           teeth.addColorStop(1, "#d8d7d2");
           context.fillStyle = teeth;
           context.fill();
         }
-        if (open > 0.58) {
-          const tongueWidth = halfW * 1.12;
-          const tongueHeight = halfH * 0.48 * clamp((open - 0.5) / 0.5, 0, 1);
-          const tongueY = cy + halfH * 0.43;
+        if (g.open > 0.58) {
+          const tongueWidth = g.halfW * 1.12;
+          const tongueHeight = g.halfH * 0.48 * clamp((g.open - 0.5) / 0.5, 0, 1);
+          const tongueY = g.cy + g.halfH * 0.43;
           const tongue = context.createLinearGradient(0, tongueY - tongueHeight, 0, tongueY + tongueHeight);
           tongue.addColorStop(0, "#f58aab");
           tongue.addColorStop(1, "#a83265");
           context.fillStyle = tongue;
           context.beginPath();
-          context.ellipse(cx, tongueY, tongueWidth / 2, tongueHeight, 0, 0, Math.PI * 2);
+          context.ellipse(g.cx, tongueY, tongueWidth / 2, tongueHeight, 0, 0, Math.PI * 2);
           context.fill();
-          context.strokeStyle = "rgba(100,20,52,0.55)";
-          context.lineWidth = Math.max(1.2, w * 0.0015);
+        }
+        context.restore();
+      }
+
+      function drawGoldGrillzMouth(context, g, now) {
+        drawMouthCavity(context, g, "#b98730", "#563415");
+        context.save();
+        traceMouthPath(context, g);
+        context.clip();
+        const show = clamp(Math.max(g.open, (g.smile + 0.12) * 0.62), 0.12, 1);
+        const toothH = Math.max(5, g.halfH * (0.34 + show * 0.24));
+        const toothY = g.cy - g.halfH * 0.48;
+        const count = 6, gap = g.halfW * 0.018, totalW = g.halfW * 1.48;
+        const toothW = (totalW - gap * (count - 1)) / count;
+        for (let i = 0; i < count; i++) {
+          const x = g.cx - totalW / 2 + i * (toothW + gap);
+          const gold = context.createLinearGradient(x, toothY, x + toothW, toothY + toothH);
+          gold.addColorStop(0, "#fff1a7");
+          gold.addColorStop(0.24, "#d89c28");
+          gold.addColorStop(0.52, "#fff0a1");
+          gold.addColorStop(0.78, "#9a6318");
+          gold.addColorStop(1, "#f9d66b");
+          traceRoundedRect(context, x, toothY, toothW, toothH, Math.max(2, toothW * 0.13));
+          context.fillStyle = gold;
+          context.fill();
+          context.strokeStyle = "rgba(73,45,12,0.8)";
+          context.lineWidth = Math.max(1, g.w * 0.0014);
+          context.stroke();
+          context.strokeStyle = "rgba(255,255,220,0.72)";
+          context.lineWidth = Math.max(1, g.w * 0.001);
           context.beginPath();
-          context.moveTo(cx, tongueY - tongueHeight * 0.45);
-          context.lineTo(cx, tongueY + tongueHeight * 0.35);
+          context.moveTo(x + toothW * 0.22, toothY + toothH * 0.16);
+          context.lineTo(x + toothW * 0.78, toothY + toothH * 0.16);
+          context.stroke();
+        }
+        const sparklePulse = 0.55 + 0.45 * Math.sin(now * 0.018 + g.open * 3 + g.smile * 2);
+        for (let i = 0; i < 5; i++) {
+          const x = g.cx - totalW * 0.4 + (totalW * 0.8) * (i / 4);
+          const y = toothY + toothH * (0.2 + (i % 2) * 0.25);
+          const radius = g.w * (0.0032 + sparklePulse * 0.0016);
+          context.fillStyle = "rgba(255,255,255," + (0.58 + sparklePulse * 0.42) + ")";
+          context.beginPath();
+          context.arc(x, y, radius, 0, Math.PI * 2);
+          context.fill();
+          context.strokeStyle = "rgba(255,255,255," + (0.4 + sparklePulse * 0.5) + ")";
+          context.lineWidth = Math.max(1, g.w * 0.001);
+          context.beginPath();
+          context.moveTo(x - radius * 2.2, y);
+          context.lineTo(x + radius * 2.2, y);
+          context.moveTo(x, y - radius * 2.2);
+          context.lineTo(x, y + radius * 2.2);
           context.stroke();
         }
         context.restore();
+      }
 
-        context.strokeStyle = "rgba(199,105,154,0.34)";
-        context.lineWidth = Math.max(1.4, w * 0.002);
+      function drawSmokePuffMouth(context, g, now) {
+        drawMouthCavity(context, g, "#7d4d83", "#25142e");
+        const jointX = g.cx + g.halfW * 0.76;
+        const jointY = g.cy - g.halfH * 0.1;
+        context.save();
+        context.translate(jointX, jointY);
+        context.rotate(-0.17);
+        context.lineCap = "round";
+        context.shadowColor = "rgba(78,255,120,0.5)";
+        context.shadowBlur = 5;
+        context.strokeStyle = "#ead6ae";
+        context.lineWidth = Math.max(4, g.w * 0.009);
         context.beginPath();
-        context.moveTo(cx - halfW * 0.54, cy + halfH * 0.72 + curve * 0.5);
-        context.quadraticCurveTo(cx, cy + halfH * 0.99 + curve, cx + halfW * 0.54, cy + halfH * 0.72 + curve * 0.5);
+        context.moveTo(-g.halfW * 0.04, 0);
+        context.lineTo(g.halfW * 0.8, 0);
+        context.stroke();
+        context.shadowBlur = 0;
+        context.strokeStyle = "#a86d3e";
+        context.lineWidth = Math.max(4, g.w * 0.009);
+        context.beginPath();
+        context.moveTo(-g.halfW * 0.05, 0);
+        context.lineTo(g.halfW * 0.12, 0);
+        context.stroke();
+        context.fillStyle = "#ff7043";
+        context.shadowColor = "#ff613c";
+        context.shadowBlur = 9 + g.open * 5;
+        context.beginPath();
+        context.arc(g.halfW * 0.8, 0, Math.max(3, g.w * 0.006), 0, Math.PI * 2);
+        context.fill();
+        context.restore();
+
+        const puff = (now * 0.0008 + g.open * 0.18) % 1;
+        const rise = puff * g.halfH * 3.4;
+        const sway = Math.sin(now * 0.004 + puff * 6) * g.halfW * 0.11;
+        context.save();
+        context.lineWidth = Math.max(2, g.w * 0.003);
+        context.lineCap = "round";
+        const wisps = [
+          { color:"rgba(62,255,127,0.6)", x:jointX + g.halfW * 0.36, y:jointY - rise, phase:0 },
+          { color:"rgba(188,93,255,0.48)", x:jointX + g.halfW * 0.58, y:jointY - rise * 0.78, phase:2.2 }
+        ];
+        wisps.forEach(function (wisp) {
+          context.strokeStyle = wisp.color;
+          context.beginPath();
+          context.moveTo(wisp.x, wisp.y + g.halfH * 0.8);
+          context.bezierCurveTo(
+            wisp.x + sway * 0.2, wisp.y + g.halfH * 0.35,
+            wisp.x - sway + Math.sin(now * 0.003 + wisp.phase) * g.halfW * 0.2, wisp.y - g.halfH * 0.25,
+            wisp.x + sway, wisp.y - g.halfH * 0.9
+          );
+          context.stroke();
+        });
+        context.restore();
+      }
+
+      function drawBuckteethMouth(context, g, now) {
+        drawMouthCavity(context, g, "#d9a5a9", "#5d253b");
+        context.save();
+        traceMouthPath(context, g);
+        context.clip();
+        const bounce = Math.sin(now * 0.015) * (1 + g.open) * g.halfH * 0.07;
+        const toothW = g.halfW * 0.47;
+        const toothH = Math.max(9, g.halfH * (0.56 + g.open * 0.1));
+        const y = g.cy - g.halfH * 0.48 + bounce;
+        const toothGradient = context.createLinearGradient(0, y, 0, y + toothH);
+        toothGradient.addColorStop(0, "#ffffff");
+        toothGradient.addColorStop(1, "#dedbd2");
+        context.fillStyle = toothGradient;
+        traceRoundedRect(context, g.cx - toothW - g.w * 0.002, y, toothW, toothH, Math.max(3, toothW * 0.1));
+        context.fill();
+        traceRoundedRect(context, g.cx + g.w * 0.002, y, toothW, toothH, Math.max(3, toothW * 0.1));
+        context.fill();
+        context.strokeStyle = "rgba(108,92,91,0.45)";
+        context.lineWidth = Math.max(1, g.w * 0.0013);
+        context.beginPath();
+        context.moveTo(g.cx, y + toothH * 0.08);
+        context.lineTo(g.cx, y + toothH * 0.92);
         context.stroke();
         context.restore();
+      }
+
+      function drawBigCartoonLaugh(context, g, now) {
+        const lipGradient = context.createLinearGradient(g.cx, g.cy - g.halfH, g.cx, g.cy + g.halfH);
+        lipGradient.addColorStop(0, "#ff809b");
+        lipGradient.addColorStop(0.42, "#d92c65");
+        lipGradient.addColorStop(0.75, "#9e164a");
+        lipGradient.addColorStop(1, "#ff9aac");
+        context.save();
+        context.shadowColor = "rgba(40,3,20,0.5)";
+        context.shadowBlur = 10;
+        traceMouthPath(context, g);
+        context.fillStyle = lipGradient;
+        context.fill();
+        context.lineWidth = Math.max(4, g.w * 0.006);
+        context.strokeStyle = "#7e153c";
+        context.stroke();
+        context.shadowBlur = 0;
+        context.save();
+        traceMouthPath(context, g);
+        context.clip();
+        const laughOpen = clamp(g.open * 1.18 + Math.abs(g.smile) * 0.16, 0, 1);
+        const top = g.cy - g.halfH * 0.52;
+        const inner = context.createRadialGradient(g.cx, g.cy, 1, g.cx, g.cy, g.halfW);
+        inner.addColorStop(0, "#10030e");
+        inner.addColorStop(1, "#3c0c29");
+        context.fillStyle = inner;
+        context.fillRect(g.cx - g.halfW, top, g.halfW * 2, g.halfH * 2);
+        if (laughOpen > 0.12) {
+          const teethH = g.halfH * (0.25 + laughOpen * 0.24);
+          const teethY = top + g.halfH * 0.08;
+          const teeth = context.createLinearGradient(0, teethY, 0, teethY + teethH);
+          teeth.addColorStop(0, "#fffefa");
+          teeth.addColorStop(1, "#d6d4d0");
+          context.fillStyle = teeth;
+          traceRoundedRect(context, g.cx - g.halfW * 0.76, teethY, g.halfW * 1.52, teethH, Math.max(3, teethH * 0.2));
+          context.fill();
+        }
+        if (laughOpen > 0.56) {
+          context.fillStyle = "#e85c8c";
+          context.beginPath();
+          context.ellipse(g.cx, g.cy + g.halfH * 0.47, g.halfW * 0.52, g.halfH * 0.23, 0, 0, Math.PI * 2);
+          context.fill();
+        }
+        context.restore();
+        context.restore();
+      }
+
+      function drawCartoonMouth(context, now) {
+        const g = getMouthGeometry(now);
+        switch (settings.mouthStyle) {
+          case "grillz": drawGoldGrillzMouth(context, g, now); break;
+          case "smoke": drawSmokePuffMouth(context, g, now); break;
+          case "buckteeth": drawBuckteethMouth(context, g, now); break;
+          case "laugh": drawBigCartoonLaugh(context, g, now); break;
+          case "clean":
+          default: drawCleanDefaultMouth(context, g); break;
+        }
       }
 
       function drawSingleCartoonEye(context, cx, cy, rx, ry, gazeX, gazeY, blink, style, smile, pulse) {
