@@ -61,6 +61,20 @@
     }
     .toggle-control { display:flex; align-items:center; gap:9px; min-height:28px; color:#e9e5f1; font-size:12px; font-weight:600; }
     .toggle-control input { accent-color:var(--accent); width:15px; height:15px; margin:0; }
+    .outfit-section { margin:12px 0 10px; padding:11px 12px; border:1px solid rgba(57,255,122,.18); border-radius:12px; background:linear-gradient(135deg,rgba(8,20,31,.82),rgba(11,25,29,.72)); }
+    .outfit-section h3 { margin:0 0 9px; color:#b9ffd0; font-size:11px; letter-spacing:.1em; text-transform:uppercase; }
+    .outfit-buttons { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:7px; }
+    .outfit-button { min-width:0; border:1px solid rgba(85,255,149,.24); border-radius:9px; padding:8px 5px; color:#eafff0; background:rgba(9,28,34,.85); font:inherit; font-size:10px; font-weight:700; cursor:pointer; transition:background .15s ease,border-color .15s ease,transform .15s ease; }
+    .outfit-button:hover { background:rgba(25,70,59,.9); border-color:rgba(85,255,149,.65); transform:translateY(-1px); }
+    .outfit-button[aria-pressed="true"] { background:rgba(30,105,69,.42); border-color:#54f58b; box-shadow:inset 0 0 0 1px rgba(84,245,139,.18); }
+    .outfit-button span { display:block; margin-bottom:3px; font-size:17px; }
+    .outfit-tools { display:grid; grid-template-columns:1fr 1fr; gap:10px 14px; margin-top:10px; }
+    .outfit-tools .control { min-width:0; }
+    .outfit-tools input[type="text"], .outfit-tools input[type="number"] { grid-column:1/-1; width:100%; min-height:30px; border:1px solid rgba(255,255,255,.16); border-radius:8px; padding:5px 8px; color:var(--text); background:#171923; font:inherit; font-size:12px; }
+    #outfit-bridge-status { display:block; margin-top:8px; color:#9db9a8; font-size:10px; line-height:1.4; }
+    #outfit-toast { position:fixed; z-index:100; top:18px; left:50%; width:max-content; max-width:min(92vw,560px); padding:12px 18px; border:1px solid rgba(76,255,139,.62); border-radius:12px; color:#eafff2; background:linear-gradient(110deg,rgba(7,19,34,.97),rgba(8,39,38,.97)); box-shadow:0 10px 38px rgba(0,0,0,.48),0 0 24px rgba(54,255,128,.14); font-size:13px; font-weight:750; text-align:center; opacity:0; pointer-events:none; transform:translate(-50%,-12px); transition:opacity 180ms ease,transform 180ms ease; }
+    #outfit-toast.visible { opacity:1; transform:translate(-50%,0); }
+    @media (max-width:560px) { .outfit-buttons { grid-template-columns:repeat(3,minmax(0,1fr)); } .outfit-tools { grid-template-columns:1fr; } }
 
     #calibration-panel {
       position: fixed;
@@ -177,6 +191,7 @@
     </div>
   </main>
 
+  <div id="outfit-toast" role="status" aria-live="polite"></div>
   <video id="camera-source" autoplay muted playsinline></video>
 
   <section id="calibration-panel" aria-label="Face tracking and mouth calibration">
@@ -204,6 +219,32 @@
         <label for="mouth-tracking-sensitivity">Mouth Tracking Sensitivity</label>
         <output id="mouth-tracking-sensitivity-value" for="mouth-tracking-sensitivity">1.00×</output>
         <input id="mouth-tracking-sensitivity" type="range" min="0.25" max="2" step="0.05" value="1" />
+      </div>
+      <div class="outfit-section" aria-label="Solo Nug outfit presets">
+        <h3>Solo Nug Outfits</h3>
+        <div class="outfit-buttons">
+          <button class="outfit-button" type="button" data-outfit="default"><span>🌿</span>Default</button>
+          <button class="outfit-button" type="button" data-outfit="vip"><span>👑</span>VIP</button>
+          <button class="outfit-button" type="button" data-outfit="couchlock"><span>😴</span>Couch Lock</button>
+          <button class="outfit-button" type="button" data-outfit="cjo"><span>🟢</span>CJO</button>
+          <button class="outfit-button" type="button" data-outfit="party"><span>🎉</span>Party</button>
+        </div>
+        <div class="outfit-tools">
+          <div class="control">
+            <label for="outfit-auto-reset">Auto-Reset Timer (seconds)</label>
+            <output id="outfit-auto-reset-value" for="outfit-auto-reset">60s</output>
+            <input id="outfit-auto-reset" type="number" min="0" max="3600" step="5" value="60" />
+          </div>
+          <div class="control">
+            <label for="kick-channel">Kick Channel</label>
+            <input id="kick-channel" type="text" maxlength="40" value="solomitch27" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+        <label class="toggle-control" for="connect-live-bridge" style="margin-top:10px">
+          <input id="connect-live-bridge" type="checkbox" />
+          <span>Connect Live Bridge</span>
+        </label>
+        <span id="outfit-bridge-status">Local outfit controls ready · awaiting a CJO relay.</span>
       </div>
       <div class="control">
         <label for="eye-style">Eye Style</label>
@@ -273,6 +314,10 @@
         eyeY: 43.5,
         eyeSize: 1,
         showDebugCam: false,
+        activeOutfit: "default",
+        outfitAutoReset: 60,
+        kickChannel: "solomitch27",
+        liveBridgeConnected: false,
         headSensitivity: 1,
         smoothing: 0.78,
         micBounce: 1.1
@@ -282,6 +327,13 @@
       const MOUTH_WIDTH = 12.3;
       const MOUTH_HEIGHT = 5.75;
       const FACE_LOST_DELAY = 500;
+      const OUTFIT_PRESETS = {
+        default: { name:"Default Solo", eyeStyle:"none" },
+        vip: { name:"VIP High Roller", eyeStyle:"none" },
+        couchlock: { name:"Couch Lock", eyeStyle:"bloodshot" },
+        cjo: { name:"Chief Juice Officer", eyeStyle:"visor" },
+        party: { name:"Party Mode", eyeStyle:"googly" }
+      };
       const THREE_CDN = "https://esm.sh/three@0.160.0";
       const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm";
       const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
@@ -294,6 +346,13 @@
       const mascotContext = mascotCanvas.getContext("2d", { alpha: true });
       const webcam = document.getElementById("camera-source");
       const debugCamToggle = document.getElementById("show-debug-cam");
+      const outfitResetInput = document.getElementById("outfit-auto-reset");
+      const outfitResetOutput = document.getElementById("outfit-auto-reset-value");
+      const kickChannelInput = document.getElementById("kick-channel");
+      const liveBridgeToggle = document.getElementById("connect-live-bridge");
+      const bridgeStatus = document.getElementById("outfit-bridge-status");
+      const outfitToast = document.getElementById("outfit-toast");
+      const outfitButtons = Array.from(document.querySelectorAll("[data-outfit]"));
       const neutralFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
       const status = document.getElementById("status");
       const setupMode = new URLSearchParams(window.location.search).get("setup") === "1";
@@ -340,6 +399,11 @@
       let trackerReady = false;
       let trackerFailureShown = false;
       let lastFaceSeenAt = 0;
+      let activeOutfit = "default";
+      let outfitResetHandle = null;
+      let outfitToastHandle = null;
+      let outfitBroadcast = null;
+      let lastBridgeEventKey = "";
       let currentFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
       let targetFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
       let THREE = null, renderer = null, scene = null, camera3D = null, headMesh = null, headTexture = null;
@@ -380,6 +444,10 @@
           settings.eyeY = clamp(Number.isFinite(saved.eyeY) ? saved.eyeY : DEFAULTS.eyeY, 35, 53);
           settings.eyeSize = clamp(Number.isFinite(saved.eyeSize) ? saved.eyeSize : DEFAULTS.eyeSize, 0.5, 1.8);
           settings.showDebugCam = saved.showDebugCam === true;
+          settings.activeOutfit = ["default","vip","couchlock","cjo","party"].includes(saved.activeOutfit) ? saved.activeOutfit : "default";
+          settings.outfitAutoReset = clamp(Number.isFinite(saved.outfitAutoReset) ? saved.outfitAutoReset : DEFAULTS.outfitAutoReset, 0, 3600);
+          settings.kickChannel = typeof saved.kickChannel === "string" && saved.kickChannel.trim() ? saved.kickChannel.trim().replace(/^@/,"").slice(0,40) : DEFAULTS.kickChannel;
+          settings.liveBridgeConnected = saved.liveBridgeConnected === true;
           settings.headSensitivity = clamp(Number.isFinite(saved.headSensitivity) ?
             saved.headSensitivity : DEFAULTS.headSensitivity, 0.35, 2);
           settings.smoothing = clamp(Number.isFinite(saved.smoothing) ?
@@ -412,6 +480,13 @@
         outputs.eyeSize.textContent = settings.eyeSize.toFixed(2) + "×";
         debugCamToggle.checked = settings.showDebugCam;
         body.classList.toggle("show-debug-cam", settings.showDebugCam);
+        outfitResetInput.value = String(settings.outfitAutoReset);
+        outfitResetOutput.textContent = settings.outfitAutoReset === 0 ? "Permanent" : settings.outfitAutoReset + "s";
+        kickChannelInput.value = settings.kickChannel;
+        liveBridgeToggle.checked = settings.liveBridgeConnected;
+        outfitButtons.forEach(function (button) {
+          button.setAttribute("aria-pressed", String(button.dataset.outfit === activeOutfit));
+        });
         outputs.headSensitivity.textContent = settings.headSensitivity.toFixed(2) + "×";
         outputs.smoothing.textContent = settings.smoothing.toFixed(2);
         outputs.micBounce.textContent = settings.micBounce.toFixed(2) + "×";
@@ -440,11 +515,11 @@
         // Slightly enlarge and lower the cap so its swirled texture runs
         // behind the headband far enough to hide the original dark wedge.
         // The original headband is repainted afterward as the topmost layer.
-        const hatWidth = width * 0.68;
+        const hatWidth = width * 0.70;
         const hatHeight = hatWidth *
           (psychedelicHatImage.naturalHeight / psychedelicHatImage.naturalWidth);
         const hatX = (width - hatWidth) / 2;
-        const hatY = -height * 0.018;
+        const hatY = height * 0.002;
 
         mascotContext.save();
         mascotContext.globalCompositeOperation = "source-over";
