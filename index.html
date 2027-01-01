@@ -44,37 +44,10 @@
       perspective-origin: 50% 48%;
     }
     #artwork { position:relative; width:100%; height:100%; overflow:visible; background:transparent; transform-style:preserve-3d; pointer-events:none; }
-    #three-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; background:transparent; }
-    #mascot-canvas, #mouth-window { display:none; }
+    /* This is the only visible render surface. The mascot and live lip crop
+       are combined in an offscreen texture before being sent to Three.js. */
+    #three-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; background:transparent; pointer-events:none; }
 
-    /* Layer 1: the webcam crop. The webcam source is cropped around the
-       detected lips, mirrored, and feathered into the mascot's mouth opening. */
-    #mouth-window {
-      position: absolute;
-      z-index: 1;
-      left: 50.6%;
-      top: 61.5%;
-      width: 19.8%;
-      height: 11.5%;
-      transform: translate(-50%, -50%);
-      overflow: hidden;
-      background: transparent;
-      -webkit-mask-image: radial-gradient(ellipse at center, #000 0%, #000 76%, transparent 100%);
-      mask-image: radial-gradient(ellipse at center, #000 0%, #000 76%, transparent 100%);
-      -webkit-mask-repeat: no-repeat;
-      mask-repeat: no-repeat;
-      -webkit-mask-size: 100% 100%;
-      mask-size: 100% 100%;
-      pointer-events: none;
-    }
-    #mouth-feed {
-      display: block;
-      width: 100%;
-      height: 100%;
-      background: transparent;
-    }
-
-    /* Hidden source video remains live for MediaPipe and audio analysis. */
     #camera-source {
       position: fixed;
       left: -4px;
@@ -84,20 +57,6 @@
       opacity: 0;
       pointer-events: none;
       object-fit: cover;
-    }
-
-    /* Layer 2: original mascot PNG with a matching feathered mouth opening
-       punched out at runtime, allowing the live mouth crop beneath to show. */
-    #mascot-canvas {
-      position: absolute;
-      z-index: 2;
-      inset: 0;
-      display: block;
-      width: 100%;
-      height: 100%;
-      background: transparent;
-      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.48));
-      pointer-events: none;
     }
 
     #calibration-panel {
@@ -209,10 +168,6 @@
 <body>
   <main id="stage" aria-label="Transparent 1024 by 1024 Solo Nug face-tracking overlay">
     <div id="artwork">
-      <div id="mouth-window" aria-hidden="true">
-        <canvas id="mouth-feed" width="1024" height="596"></canvas>
-      </div>
-      <canvas id="mascot-canvas" aria-label="Solo Nug mascot"></canvas>
       <canvas id="three-canvas" aria-label="3D Solo Nug mascot"></canvas>
     </div>
   </main>
@@ -241,6 +196,11 @@
         <input id="mouth-zoom" type="range" min="0.65" max="5.0" step="0.05" value="1" />
       </div>
       <div class="control">
+        <label for="mouth-tracking-sensitivity">Mouth Tracking Sensitivity</label>
+        <output id="mouth-tracking-sensitivity-value" for="mouth-tracking-sensitivity">1.00×</output>
+        <input id="mouth-tracking-sensitivity" type="range" min="0.25" max="2" step="0.05" value="1" />
+      </div>
+      <div class="control">
         <label for="head-sensitivity">Head Tracking Sensitivity</label>
         <output id="head-sensitivity-value" for="head-sensitivity">1.00×</output>
         <input id="head-sensitivity" type="range" min="0.35" max="2" step="0.05" value="1" />
@@ -266,12 +226,18 @@
     (function () {
       "use strict";
 
+      // Guard against duplicate runtimes if the browser source reinjects this script.
+      const runtimeKey = "__soloNugFaceTrackingRuntime";
+      if (window[runtimeKey]) return;
+      window[runtimeKey] = true;
+
       const SETTINGS_KEY = "nug-mascot-obs-face-calibration-v2";
       const LEGACY_SETTINGS_KEY = "nug-mascot-obs-calibration-v1";
       const DEFAULTS = {
         mouthX: 50.6,
         mouthY: 61.5,
         mouthZoom: 1,
+        mouthTrackingSensitivity: 1,
         headSensitivity: 1,
         smoothing: 0.78,
         micBounce: 1.1
@@ -279,7 +245,6 @@
       const MOUTH_BASE_WIDTH = 19.8;
       const MOUTH_BASE_HEIGHT = 11.5;
       const MOUTH_CROP_ASPECT = MOUTH_BASE_WIDTH / MOUTH_BASE_HEIGHT;
-      const MOUTH_FEATHER = 24;
       const FACE_LOST_DELAY = 500;
       const THREE_CDN = "https://esm.sh/three@0.160.0";
       const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm";
@@ -287,11 +252,14 @@
 
       const body = document.body;
       const artwork = document.getElementById("artwork");
-      const mascotCanvas = document.getElementById("mascot-canvas");
+      const mascotCanvas = document.createElement("canvas");
+      mascotCanvas.width = 1024;
+      mascotCanvas.height = 1024;
       const mascotContext = mascotCanvas.getContext("2d", { alpha: true });
-      const mouthCanvas = document.getElementById("mouth-feed");
+      const mouthCanvas = document.createElement("canvas");
+      mouthCanvas.width = 1024;
+      mouthCanvas.height = 596;
       const mouthContext = mouthCanvas.getContext("2d", { alpha: true });
-      const mouthWindow = document.getElementById("mouth-window");
       const webcam = document.getElementById("camera-source");
       const status = document.getElementById("status");
       const setupMode = new URLSearchParams(window.location.search).get("setup") === "1";
@@ -300,6 +268,7 @@
         mouthX: document.getElementById("mouth-x"),
         mouthY: document.getElementById("mouth-y"),
         mouthZoom: document.getElementById("mouth-zoom"),
+        mouthTrackingSensitivity: document.getElementById("mouth-tracking-sensitivity"),
         headSensitivity: document.getElementById("head-sensitivity"),
         smoothing: document.getElementById("smoothing"),
         micBounce: document.getElementById("mic-bounce")
@@ -308,6 +277,7 @@
         mouthX: document.getElementById("mouth-x-value"),
         mouthY: document.getElementById("mouth-y-value"),
         mouthZoom: document.getElementById("mouth-zoom-value"),
+        mouthTrackingSensitivity: document.getElementById("mouth-tracking-sensitivity-value"),
         headSensitivity: document.getElementById("head-sensitivity-value"),
         smoothing: document.getElementById("smoothing-value"),
         micBounce: document.getElementById("mic-bounce-value")
@@ -330,6 +300,7 @@
       let lastFaceSeenAt = 0, faceVisible = false, webcamOpacity = 0, closedMouthOpacity = 1;
       let THREE = null, renderer = null, scene = null, camera3D = null, headMesh = null, headTexture = null;
       let compositeCanvas = null, compositeContext = null;
+      let filteredMouthCenterX = null, filteredMouthCenterY = null;
 
       const targetPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
       const currentPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
@@ -359,6 +330,8 @@
             (Number.isFinite(saved.y) ? saved.y : DEFAULTS.mouthY), 55, 68);
           settings.mouthZoom = clamp(Number.isFinite(saved.mouthZoom) ? saved.mouthZoom :
             (Number.isFinite(saved.zoom) ? saved.zoom : DEFAULTS.mouthZoom), 0.65, 5.0);
+          settings.mouthTrackingSensitivity = clamp(Number.isFinite(saved.mouthTrackingSensitivity) ?
+            saved.mouthTrackingSensitivity : DEFAULTS.mouthTrackingSensitivity, 0.25, 2);
           settings.headSensitivity = clamp(Number.isFinite(saved.headSensitivity) ?
             saved.headSensitivity : DEFAULTS.headSensitivity, 0.35, 2);
           settings.smoothing = clamp(Number.isFinite(saved.smoothing) ?
@@ -385,6 +358,7 @@
         outputs.mouthX.textContent = settings.mouthX.toFixed(1) + "%";
         outputs.mouthY.textContent = settings.mouthY.toFixed(1) + "%";
         outputs.mouthZoom.textContent = settings.mouthZoom.toFixed(2) + "×";
+        outputs.mouthTrackingSensitivity.textContent = settings.mouthTrackingSensitivity.toFixed(2) + "×";
         outputs.headSensitivity.textContent = settings.headSensitivity.toFixed(2) + "×";
         outputs.smoothing.textContent = settings.smoothing.toFixed(2);
         outputs.micBounce.textContent = settings.micBounce.toFixed(2) + "×";
@@ -399,38 +373,26 @@
           mascotCanvas.height = height;
         }
 
-        mascotContext.clearRect(0, 0, width, height);
+        // Rebuild the art buffer from scratch, then make one crisp transparent
+        // mouth opening. No radial feather, shadow mouth, or backdrop survives.
+        mascotContext.save();
         mascotContext.globalCompositeOperation = "source-over";
+        mascotContext.globalAlpha = 1;
+        mascotContext.clearRect(0, 0, width, height);
         mascotContext.drawImage(mascotImage, 0, 0, width, height);
-
-        const radiusX = width * (MOUTH_BASE_WIDTH / 100) / 2;
-        const radiusY = height * (MOUTH_BASE_HEIGHT / 100) / 2;
         const centerX = width * settings.mouthX / 100;
         const centerY = height * settings.mouthY / 100;
-        const solidEdge = clamp(1 - MOUTH_FEATHER / 100, 0.1, 0.98);
-
-        mascotContext.save();
+        const radiusX = width * MOUTH_BASE_WIDTH / 100 / 2;
+        const radiusY = height * MOUTH_BASE_HEIGHT / 100 / 2;
         mascotContext.globalCompositeOperation = "destination-out";
-        mascotContext.translate(centerX, centerY);
-        mascotContext.scale(radiusX, radiusY);
-        const gradient = mascotContext.createRadialGradient(0, 0, 0, 0, 0, 1);
-        gradient.addColorStop(0, "rgba(0,0,0,1)");
-        gradient.addColorStop(solidEdge, "rgba(0,0,0,1)");
-        gradient.addColorStop(1, "rgba(0,0,0,0)");
-        mascotContext.fillStyle = gradient;
         mascotContext.beginPath();
-        mascotContext.arc(0, 0, 1, 0, Math.PI * 2);
+        mascotContext.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
         mascotContext.fill();
         mascotContext.restore();
-        mascotContext.globalCompositeOperation = "source-over";
         updateCompositeTexture();
       }
 
       function applyMouthLayout() {
-        mouthWindow.style.left = settings.mouthX + "%";
-        mouthWindow.style.top = settings.mouthY + "%";
-        mouthWindow.style.width = MOUTH_BASE_WIDTH + "%";
-        mouthWindow.style.height = MOUTH_BASE_HEIGHT + "%";
         drawMascotWithMouthOpening();
         syncControls();
       }
@@ -555,8 +517,15 @@
           const lipRight = landmarks[291];
           const upperLip = landmarks[13];
           const lowerLip = landmarks[14];
-          centerX = ((lipLeft.x + lipRight.x) / 2) * width;
-          centerY = ((upperLip.y + lowerLip.y) / 2) * height;
+          const detectedCenterX = ((lipLeft.x + lipRight.x) / 2) * width;
+          const detectedCenterY = ((upperLip.y + lowerLip.y) / 2) * height;
+          const trackingAlpha = clamp(0.12 * settings.mouthTrackingSensitivity, 0.025, 0.5);
+          filteredMouthCenterX = filteredMouthCenterX === null ? detectedCenterX :
+            lerp(filteredMouthCenterX, detectedCenterX, trackingAlpha);
+          filteredMouthCenterY = filteredMouthCenterY === null ? detectedCenterY :
+            lerp(filteredMouthCenterY, detectedCenterY, trackingAlpha);
+          centerX = filteredMouthCenterX;
+          centerY = filteredMouthCenterY;
           const lipWidth = Math.abs(lipRight.x - lipLeft.x) * width;
           cropWidth = clamp(lipWidth * 2.35 / settings.mouthZoom, width * 0.06, width * 0.58);
         } else {
@@ -619,12 +588,11 @@
                 lastFaceSeenAt = now; faceVisible = true;
                 webcamOpacity = Math.min(1, webcamOpacity + 0.28);
                 closedMouthOpacity = Math.max(0, closedMouthOpacity - 0.28);
-                updateCompositeTexture();
               } else {
                 faceDetected = false;
                 if (now - lastFaceSeenAt >= FACE_LOST_DELAY) {
                   faceVisible = false; webcamOpacity = Math.max(0, webcamOpacity - 0.24);
-                  closedMouthOpacity = Math.min(1, closedMouthOpacity + 0.24); updateCompositeTexture();
+                  closedMouthOpacity = Math.min(1, closedMouthOpacity + 0.24);
                 }
                 Object.assign(targetPose,{pitch:0,yaw:0,roll:0,x:0,y:0});
                 setStatus("Camera live · move into view for face tracking","warn");
@@ -638,6 +606,7 @@
           }
 
           renderMouthCrop(landmarks);
+          updateCompositeTexture();
         }
       }
 
@@ -651,26 +620,48 @@
           headMesh.position.x += (currentPose.x/110-headMesh.position.x)*a;
           const bobTarget=-currentPose.y/110 + smoothedVoice*.025 + Math.sin(now/1000*1.65)*.004;
           headMesh.position.y += (bobTarget-headMesh.position.y)*a;
+          renderer.clear(true, true, true);
           renderer.render(scene,camera3D);
         }
         window.requestAnimationFrame(animationLoop);
       }
 
       function updateCompositeTexture() {
-        if (!compositeCanvas || !mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
-        const w=compositeCanvas.width,h=compositeCanvas.height,mx=w*settings.mouthX/100,my=h*settings.mouthY/100;
-        const mw=w*MOUTH_BASE_WIDTH/100,mh=h*MOUTH_BASE_HEIGHT/100;
-        compositeContext.clearRect(0,0,w,h); compositeContext.drawImage(mascotCanvas,0,0,w,h);
-        if (faceVisible && webcamOpacity>.01) {
-          compositeContext.save(); compositeContext.globalAlpha=webcamOpacity;
-          compositeContext.drawImage(mouthCanvas,mx-mw/2,my-mh/2,mw,mh); compositeContext.restore();
-        } else if (closedMouthOpacity>.01) {
-          compositeContext.save(); compositeContext.globalAlpha=closedMouthOpacity;
-          compositeContext.fillStyle="#171019"; compositeContext.beginPath();
-          compositeContext.ellipse(mx,my,mw*.31,mh*.13,0,0,Math.PI*2); compositeContext.fill();
-          compositeContext.restore();
+        if (!compositeCanvas || !compositeContext || !mascotImage ||
+            !mascotImage.complete || !mascotImage.naturalWidth) return;
+
+        const w = compositeCanvas.width;
+        const h = compositeCanvas.height;
+        const mx = w * settings.mouthX / 100;
+        const my = h * settings.mouthY / 100;
+        const mw = w * MOUTH_BASE_WIDTH / 100;
+        const mh = h * MOUTH_BASE_HEIGHT / 100;
+
+        // Clear and rebuild a single composite every time. The old mascot
+        // mouth is transparent; the live crop is clipped to that exact oval.
+        compositeContext.save();
+        compositeContext.globalCompositeOperation = "source-over";
+        compositeContext.globalAlpha = 1;
+        compositeContext.clearRect(0, 0, w, h);
+        compositeContext.drawImage(mascotCanvas, 0, 0, w, h);
+
+        compositeContext.beginPath();
+        compositeContext.ellipse(mx, my, mw / 2, mh / 2, 0, 0, Math.PI * 2);
+        compositeContext.clip();
+
+        if (faceVisible && webcamOpacity > 0.01) {
+          compositeContext.globalAlpha = webcamOpacity;
+          compositeContext.drawImage(mouthCanvas, mx - mw / 2, my - mh / 2, mw, mh);
+        } else {
+          compositeContext.globalAlpha = 1;
+          compositeContext.fillStyle = "#171019";
+          compositeContext.beginPath();
+          compositeContext.ellipse(mx, my, mw * 0.31, mh * 0.13, 0, 0, Math.PI * 2);
+          compositeContext.fill();
         }
-        if(headTexture) headTexture.needsUpdate=true;
+        compositeContext.restore();
+
+        if (headTexture) headTexture.needsUpdate = true;
       }
 
       async function initializeThreeD() {
@@ -679,7 +670,9 @@
         const canvas=document.getElementById("three-canvas");
         renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true});
         renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2)); renderer.setSize(1024,1024,false);
-        renderer.setClearColor(0x000000,0); scene=new THREE.Scene();
+        renderer.setClearColor(0x000000,0);
+        renderer.autoClear = false;
+        scene=new THREE.Scene();
         camera3D=new THREE.PerspectiveCamera(35,1,.1,100); camera3D.position.set(0,0,4.3);
         scene.add(new THREE.AmbientLight(0xffffff,2.1));
         compositeCanvas=document.createElement("canvas"); compositeCanvas.width=1024; compositeCanvas.height=1024;
