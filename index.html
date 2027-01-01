@@ -1350,7 +1350,7 @@
       }
 
       function applyMouthLayout() {
-        drawMascotWithMouthOpening();
+        if (!controlsOnlyMode) drawMascotWithMouthOpening();
         syncControls();
       }
 
