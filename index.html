@@ -2,45 +2,520 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Solo Nug Mascot OBS Overlay</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="theme-color" content="#101116" />
+  <title>Solo Nug Mascot — OBS Webcam Overlay</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      color-scheme: dark;
+      --panel-bg: rgba(13, 15, 21, 0.94);
+      --panel-border: rgba(255, 255, 255, 0.14);
+      --accent: #a78bfa;
+      --text: #f6f3ff;
+      --muted: #aaa6b6;
+    }
+
+    * { box-sizing: border-box; }
     html, body {
       width: 100%;
       height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: transparent !important;
+    }
+    body {
+      display: grid;
+      place-items: center;
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    #stage {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 100vw;
+      height: 100vh;
       background: transparent;
       overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
     }
-    .mascot-wrap {
+    #artwork {
+      position: relative;
+      width: min(96vw, 96vh);
+      height: min(96vw, 96vh);
+      flex: none;
+      background: transparent;
+      transform-origin: center center;
+      will-change: transform;
+    }
+
+    /* Webcam mouth sits behind the mascot. Its mirrored video is visible only
+       through the matching feathered opening punched from the mascot canvas. */
+    #mouth-window {
+      position: absolute;
+      z-index: 1;
+      left: 50.6%;
+      top: 61.5%;
+      width: 19.8%;
+      height: 11.5%;
+      transform: translate(-50%, -50%);
+      overflow: hidden;
+      background: transparent;
+      -webkit-mask-image: radial-gradient(ellipse at center, #000 0%, #000 76%, transparent 100%);
+      mask-image: radial-gradient(ellipse at center, #000 0%, #000 76%, transparent 100%);
+      -webkit-mask-repeat: no-repeat;
+      mask-repeat: no-repeat;
+      -webkit-mask-size: 100% 100%;
+      mask-size: 100% 100%;
+      pointer-events: none;
+    }
+    #webcam {
+      display: block;
       width: 100%;
       height: 100%;
+      object-fit: cover;
+      object-position: center center;
+      transform: scaleX(-1);
+      background: transparent;
+    }
+
+    /* The canvas preserves the PNG's alpha and cuts a feathered mouth opening
+       from it so the live webcam layer beneath can show through. */
+    #mascot-canvas {
+      position: absolute;
+      z-index: 2;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.48));
+      pointer-events: none;
+    }
+
+    #calibration-panel {
+      position: fixed;
+      z-index: 20;
+      left: 50%;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      width: min(640px, calc(100vw - 24px));
+      padding: 14px 16px 12px;
+      border: 1px solid var(--panel-border);
+      border-radius: 16px;
+      background: var(--panel-bg);
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.48);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translate(-50%, 12px);
+      transition: opacity 180ms ease, transform 180ms ease, visibility 180ms;
+    }
+    body.ui-visible #calibration-panel,
+    body.setup-mode #calibration-panel {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translate(-50%, 0);
+    }
+    .panel-heading {
       display: flex;
       align-items: center;
-      justify-content: center;
-      animation: idleFloat 3.6s ease-in-out infinite;
-      transform-origin: center center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
     }
-    .mascot-wrap img {
-      max-width: 96%;
-      max-height: 96%;
-      object-fit: contain;
-      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.55));
-      user-select: none;
-      -webkit-user-drag: none;
+    .panel-heading strong {
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
     }
-    @keyframes idleFloat {
-      0%, 100% { transform: translateY(0px) rotate(0deg); }
-      50% { transform: translateY(-8px) rotate(0.6deg); }
+    #status {
+      max-width: 65%;
+      color: var(--muted);
+      font-size: 11px;
+      text-align: right;
+      overflow-wrap: anywhere;
+    }
+    #status.good { color: #86efac; }
+    #status.warn { color: #fbbf24; }
+    .calibration-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 18px;
+    }
+    .control {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 5px 12px;
+      min-width: 0;
+    }
+    .control label {
+      color: #e9e5f1;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .control output {
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+    }
+    .control input {
+      grid-column: 1 / -1;
+      width: 100%;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .panel-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+    #reset-settings {
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 999px;
+      padding: 5px 10px;
+      color: var(--text);
+      background: rgba(255,255,255,0.07);
+      font: inherit;
+      cursor: pointer;
+    }
+    #reset-settings:hover { background: rgba(255,255,255,0.14); }
+
+    @media (max-width: 520px) {
+      #calibration-panel { padding: 12px; }
+      .calibration-grid { grid-template-columns: 1fr; gap: 8px; }
+      .panel-footer { font-size: 9px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #calibration-panel { transition: none; }
     }
   </style>
 </head>
 <body>
-  <div class="mascot-wrap">
-    <img src="./nug-mascot.png" alt="Nug Mascot" />
-  </div>
+  <main id="stage" aria-label="Transparent Solo Nug webcam mascot overlay">
+    <div id="artwork">
+      <div id="mouth-window" aria-hidden="true">
+        <video id="webcam" autoplay muted playsinline></video>
+      </div>
+      <canvas id="mascot-canvas" aria-label="Solo Nug mascot"></canvas>
+    </div>
+  </main>
+
+  <section id="calibration-panel" aria-label="Mascot webcam calibration">
+    <div class="panel-heading">
+      <strong>Solo Nug · Calibration</strong>
+      <span id="status" class="warn">Starting camera and microphone…</span>
+    </div>
+    <div class="calibration-grid">
+      <div class="control">
+        <label for="mouth-x">Mouth X position</label>
+        <output id="mouth-x-value" for="mouth-x">50.6%</output>
+        <input id="mouth-x" type="range" min="42" max="59" step="0.1" value="50.6" />
+      </div>
+      <div class="control">
+        <label for="mouth-y">Mouth Y position</label>
+        <output id="mouth-y-value" for="mouth-y">61.5%</output>
+        <input id="mouth-y" type="range" min="55" max="68" step="0.1" value="61.5" />
+      </div>
+      <div class="control">
+        <label for="mouth-zoom">Mouth zoom / scale</label>
+        <output id="mouth-zoom-value" for="mouth-zoom">1.00×</output>
+        <input id="mouth-zoom" type="range" min="0.65" max="1.65" step="0.01" value="1" />
+      </div>
+      <div class="control">
+        <label for="mouth-feather">Oval edge feather</label>
+        <output id="mouth-feather-value" for="mouth-feather">24%</output>
+        <input id="mouth-feather" type="range" min="8" max="48" step="1" value="24" />
+      </div>
+      <div class="control">
+        <label for="mic-sensitivity">Mic bounce sensitivity</label>
+        <output id="mic-sensitivity-value" for="mic-sensitivity">1.35×</output>
+        <input id="mic-sensitivity" type="range" min="0.2" max="3" step="0.05" value="1.35" />
+      </div>
+    </div>
+    <div class="panel-footer">
+      <span>Move the mouse to show this panel · settings save automatically</span>
+      <button id="reset-settings" type="button">Reset</button>
+    </div>
+  </section>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const SETTINGS_KEY = "nug-mascot-obs-calibration-v1";
+      const DEFAULTS = {
+        x: 50.6,
+        y: 61.5,
+        zoom: 1,
+        feather: 24,
+        sensitivity: 1.35
+      };
+      const MOUTH_BASE_WIDTH = 19.8;
+      const MOUTH_BASE_HEIGHT = 11.5;
+
+      const body = document.body;
+      const artwork = document.getElementById("artwork");
+      const canvas = document.getElementById("mascot-canvas");
+      const webcam = document.getElementById("webcam");
+      const mouthWindow = document.getElementById("mouth-window");
+      const status = document.getElementById("status");
+      const context = canvas.getContext("2d", { alpha: true });
+      const setupMode = new URLSearchParams(window.location.search).get("setup") === "1";
+
+      const controls = {
+        x: document.getElementById("mouth-x"),
+        y: document.getElementById("mouth-y"),
+        zoom: document.getElementById("mouth-zoom"),
+        feather: document.getElementById("mouth-feather"),
+        sensitivity: document.getElementById("mic-sensitivity")
+      };
+      const outputs = {
+        x: document.getElementById("mouth-x-value"),
+        y: document.getElementById("mouth-y-value"),
+        zoom: document.getElementById("mouth-zoom-value"),
+        feather: document.getElementById("mouth-feather-value"),
+        sensitivity: document.getElementById("mic-sensitivity-value")
+      };
+
+      let settings = Object.assign({}, DEFAULTS);
+      let mascotImage = null;
+      let mediaStream = null;
+      let audioContext = null;
+      let analyser = null;
+      let analyserBuffer = null;
+      let smoothedVoice = 0;
+      let hideControlsTimer = null;
+
+      function clamp(value, min, max) {
+        return Math.min(max, Math.max(min, value));
+      }
+
+      function setStatus(message, kind) {
+        status.textContent = message;
+        status.className = kind || "";
+      }
+
+      function loadSettings() {
+        try {
+          const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+          settings.x = clamp(Number.isFinite(saved.x) ? saved.x : DEFAULTS.x, 42, 59);
+          settings.y = clamp(Number.isFinite(saved.y) ? saved.y : DEFAULTS.y, 55, 68);
+          settings.zoom = clamp(Number.isFinite(saved.zoom) ? saved.zoom : DEFAULTS.zoom, 0.65, 1.65);
+          settings.feather = clamp(Number.isFinite(saved.feather) ? saved.feather : DEFAULTS.feather, 8, 48);
+          settings.sensitivity = clamp(Number.isFinite(saved.sensitivity) ? saved.sensitivity : DEFAULTS.sensitivity, 0.2, 3);
+        } catch (_) {
+          settings = Object.assign({}, DEFAULTS);
+        }
+      }
+
+      function saveSettings() {
+        try {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+        } catch (_) {
+          setStatus("Settings could not be saved in this browser", "warn");
+        }
+      }
+
+      function syncControls() {
+        Object.keys(controls).forEach(function (key) {
+          controls[key].value = String(settings[key]);
+        });
+        outputs.x.textContent = settings.x.toFixed(1) + "%";
+        outputs.y.textContent = settings.y.toFixed(1) + "%";
+        outputs.zoom.textContent = settings.zoom.toFixed(2) + "×";
+        outputs.feather.textContent = Math.round(settings.feather) + "%";
+        outputs.sensitivity.textContent = settings.sensitivity.toFixed(2) + "×";
+      }
+
+      function drawMascotWithMouthOpening() {
+        if (!mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
+
+        const width = mascotImage.naturalWidth;
+        const height = mascotImage.naturalHeight;
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+        }
+
+        context.clearRect(0, 0, width, height);
+        context.globalCompositeOperation = "source-over";
+        context.drawImage(mascotImage, 0, 0, width, height);
+
+        const mouthWidth = width * (MOUTH_BASE_WIDTH * settings.zoom / 100);
+        const mouthHeight = height * (MOUTH_BASE_HEIGHT * settings.zoom / 100);
+        const centerX = width * settings.x / 100;
+        const centerY = height * settings.y / 100;
+        const radiusX = mouthWidth / 2;
+        const radiusY = mouthHeight / 2;
+        const feather = settings.feather / 100;
+        const solidEdge = clamp(1 - feather, 0.1, 0.98);
+
+        context.save();
+        context.globalCompositeOperation = "destination-out";
+        context.translate(centerX, centerY);
+        context.scale(radiusX, radiusY);
+        const gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+        gradient.addColorStop(0, "rgba(0, 0, 0, 1)");
+        gradient.addColorStop(solidEdge, "rgba(0, 0, 0, 1)");
+        gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+        context.fillStyle = gradient;
+        context.beginPath();
+        context.arc(0, 0, 1, 0, Math.PI * 2);
+        context.fill();
+        context.restore();
+        context.globalCompositeOperation = "source-over";
+      }
+
+      function applyLayout() {
+        const mouthWidth = MOUTH_BASE_WIDTH * settings.zoom;
+        const mouthHeight = MOUTH_BASE_HEIGHT * settings.zoom;
+
+        mouthWindow.style.left = settings.x + "%";
+        mouthWindow.style.top = settings.y + "%";
+        mouthWindow.style.width = mouthWidth + "%";
+        mouthWindow.style.height = mouthHeight + "%";
+        mouthWindow.style.setProperty("--feather", settings.feather + "%");
+
+        drawMascotWithMouthOpening();
+        syncControls();
+      }
+
+      function updateSetting(key, value) {
+        settings[key] = Number(value);
+        saveSettings();
+        applyLayout();
+      }
+
+      Object.keys(controls).forEach(function (key) {
+        controls[key].addEventListener("input", function (event) {
+          updateSetting(key, event.target.value);
+        });
+      });
+
+      document.getElementById("reset-settings").addEventListener("click", function () {
+        settings = Object.assign({}, DEFAULTS);
+        saveSettings();
+        applyLayout();
+      });
+
+      function showCalibrationPanel() {
+        if (setupMode) return;
+        body.classList.add("ui-visible");
+        window.clearTimeout(hideControlsTimer);
+        hideControlsTimer = window.setTimeout(function () {
+          body.classList.remove("ui-visible");
+        }, 3600);
+      }
+
+      if (setupMode) {
+        body.classList.add("setup-mode");
+      } else {
+        window.addEventListener("pointermove", showCalibrationPanel, { passive: true });
+        window.addEventListener("pointerdown", showCalibrationPanel, { passive: true });
+        window.addEventListener("keydown", showCalibrationPanel);
+      }
+
+      loadSettings();
+      syncControls();
+
+      mascotImage = new Image();
+      mascotImage.onload = function () {
+        drawMascotWithMouthOpening();
+      };
+      mascotImage.onerror = function () {
+        setStatus("Could not load nug-mascot.png", "warn");
+      };
+      mascotImage.src = "./nug-mascot.png";
+
+      function measureVoice() {
+        if (!analyser || !analyserBuffer) return 0;
+        analyser.getByteTimeDomainData(analyserBuffer);
+        let sum = 0;
+        for (let i = 0; i < analyserBuffer.length; i++) {
+          const sample = (analyserBuffer[i] - 128) / 128;
+          sum += sample * sample;
+        }
+        const rms = Math.sqrt(sum / analyserBuffer.length);
+        const active = Math.max(0, rms - 0.018);
+        return clamp(active * settings.sensitivity * 7.5, 0, 1);
+      }
+
+      function animate(now) {
+        const targetVoice = measureVoice();
+        smoothedVoice += (targetVoice - smoothedVoice) * (targetVoice > smoothedVoice ? 0.32 : 0.12);
+
+        const time = now / 1000;
+        const idleY = Math.sin(time * 1.72) * 1.7;
+        const idleTilt = Math.sin(time * 1.18) * 0.14;
+        const voiceY = smoothedVoice * 8.5;
+        const voiceTilt = smoothedVoice * 1.15;
+        const voiceScale = 1 + smoothedVoice * 0.006;
+
+        artwork.style.transform =
+          "translate3d(0, " + (-2 - idleY - voiceY).toFixed(2) + "px, 0) " +
+          "rotate(" + (idleTilt + voiceTilt).toFixed(3) + "deg) " +
+          "scale(" + voiceScale.toFixed(4) + ")";
+
+        window.requestAnimationFrame(animate);
+      }
+      window.requestAnimationFrame(animate);
+
+      async function startCameraAndMicrophone() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          setStatus("Camera access requires HTTPS and browser permission", "warn");
+          return;
+        }
+
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          webcam.srcObject = mediaStream;
+          await webcam.play();
+
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (AudioContextClass) {
+            try {
+              audioContext = new AudioContextClass();
+              const source = audioContext.createMediaStreamSource(mediaStream);
+              analyser = audioContext.createAnalyser();
+              analyser.fftSize = 512;
+              analyser.smoothingTimeConstant = 0.78;
+              analyserBuffer = new Uint8Array(analyser.fftSize);
+              source.connect(analyser);
+              if (audioContext.state === "suspended") {
+                audioContext.resume().catch(function () {});
+              }
+              setStatus("Camera + microphone live", "good");
+            } catch (_) {
+              setStatus("Camera live · mic bounce unavailable", "warn");
+            }
+          } else {
+            setStatus("Camera live · Web Audio unavailable", "warn");
+          }
+        } catch (error) {
+          const name = error && error.name ? error.name : "Permission error";
+          if (name === "NotAllowedError" || name === "SecurityError") {
+            setStatus("Allow camera and microphone access for this Browser Source", "warn");
+          } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+            setStatus("No camera or microphone device was found", "warn");
+          } else {
+            setStatus("Camera/mic could not start: " + name, "warn");
+          }
+        }
+      }
+
+      startCameraAndMicrophone();
+    })();
+  </script>
 </body>
 </html>
