@@ -695,7 +695,7 @@
         }
         saveSettings();
         syncControls();
-        updateCompositeTexture(performance.now());
+        drawMascotWithMouthOpening();
         if (!opts.silent) showOutfitToast(username || "Viewer", key);
         return true;
       }
