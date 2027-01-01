@@ -63,10 +63,11 @@
       transform: translate(-50%, -50%);
       overflow: hidden;
       background: transparent;
-      -webkit-mask-image: radial-gradient(ellipse at center, #000 0%, #000 76%, transparent 100%);
-      mask-image: radial-gradient(ellipse at center, #000 0%, #000 76%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse at center, #000 0%, #000 calc(100% - var(--feather)), transparent 100%);
+      mask-image: radial-gradient(ellipse at center, #000 0%, #000 calc(100% - var(--feather)), transparent 100%);
       -webkit-mask-repeat: no-repeat;
       mask-repeat: no-repeat;
+      --feather: 24%;
       -webkit-mask-size: 100% 100%;
       mask-size: 100% 100%;
       pointer-events: none;
