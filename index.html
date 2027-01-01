@@ -392,7 +392,7 @@
       };
       // Use the smaller inner mouth only; the former full-size backdrop oval
       // is intentionally removed from all drawing and crop geometry.
-      const MOUTH_WIDTH = 18.0;
+      const MOUTH_WIDTH = 14.4;
       const MOUTH_HEIGHT = 4.44;
       const FACE_LOST_DELAY = 500;
       const OUTFIT_PRESETS = {
@@ -655,6 +655,26 @@
         mascotContext.shadowBlur = 0;
         mascotContext.shadowOffsetX = 0;
         mascotContext.shadowOffsetY = 0;
+
+        // Tiny even-odd cutout trims only the lower-right brim tip where the
+        // crown meets the right earcup. The original base mask below it is
+        // already clear, so no source-cap edge can peek through the notch.
+        mascotContext.beginPath();
+        mascotContext.rect(0, 0, width, height);
+        mascotContext.moveTo(width * 0.746, height * 0.348);
+        mascotContext.bezierCurveTo(
+          width * 0.751, height * 0.348,
+          width * 0.757, height * 0.354,
+          width * 0.758, height * 0.361
+        );
+        mascotContext.lineTo(width * 0.752, height * 0.365);
+        mascotContext.bezierCurveTo(
+          width * 0.750, height * 0.359,
+          width * 0.748, height * 0.354,
+          width * 0.744, height * 0.351
+        );
+        mascotContext.closePath();
+        mascotContext.clip("evenodd");
         mascotContext.drawImage(psychedelicHatImage, hatX, hatY, hatWidth, hatHeight);
         mascotContext.restore();
       }
