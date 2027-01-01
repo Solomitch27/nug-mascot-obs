@@ -242,9 +242,11 @@
         smoothing: 0.78,
         micBounce: 1.1
       };
-      const MOUTH_BASE_WIDTH = 19.8;
-      const MOUTH_BASE_HEIGHT = 11.5;
-      const MOUTH_CROP_ASPECT = MOUTH_BASE_WIDTH / MOUTH_BASE_HEIGHT;
+      // Use the smaller inner mouth only; the former full-size backdrop oval
+      // is intentionally removed from all drawing and crop geometry.
+      const MOUTH_WIDTH = 12.3;
+      const MOUTH_HEIGHT = 5.75;
+      const MOUTH_CROP_ASPECT = MOUTH_WIDTH / MOUTH_HEIGHT;
       const FACE_LOST_DELAY = 500;
       const THREE_CDN = "https://esm.sh/three@0.160.0";
       const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm";
@@ -258,8 +260,12 @@
       const mascotContext = mascotCanvas.getContext("2d", { alpha: true });
       const mouthCanvas = document.createElement("canvas");
       mouthCanvas.width = 1024;
-      mouthCanvas.height = 596;
+      mouthCanvas.height = Math.round(1024 / MOUTH_CROP_ASPECT);
       const mouthContext = mouthCanvas.getContext("2d", { alpha: true });
+      const mouthLayerCanvas = document.createElement("canvas");
+      mouthLayerCanvas.width = 1024;
+      mouthLayerCanvas.height = 1024;
+      const mouthLayerContext = mouthLayerCanvas.getContext("2d", { alpha: true });
       const webcam = document.getElementById("camera-source");
       const status = document.getElementById("status");
       const setupMode = new URLSearchParams(window.location.search).get("setup") === "1";
@@ -364,6 +370,19 @@
         outputs.micBounce.textContent = settings.micBounce.toFixed(2) + "×";
       }
 
+      function paintSoftMouthGradient(context, centerX, centerY, radiusX, radiusY, colors) {
+        context.save();
+        context.translate(centerX, centerY);
+        context.scale(radiusX, radiusY);
+        const gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+        colors.forEach(function (stop) { gradient.addColorStop(stop[0], stop[1]); });
+        context.fillStyle = gradient;
+        context.beginPath();
+        context.ellipse(0, 0, 1, 1, 0, 0, Math.PI * 2);
+        context.fill();
+        context.restore();
+      }
+
       function drawMascotWithMouthOpening() {
         if (!mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
         const width = mascotImage.naturalWidth;
@@ -373,21 +392,24 @@
           mascotCanvas.height = height;
         }
 
-        // Rebuild the art buffer from scratch, then make one crisp transparent
-        // mouth opening. No radial feather, shadow mouth, or backdrop survives.
         mascotContext.save();
         mascotContext.globalCompositeOperation = "source-over";
         mascotContext.globalAlpha = 1;
         mascotContext.clearRect(0, 0, width, height);
         mascotContext.drawImage(mascotImage, 0, 0, width, height);
+
+        // Remove only the compact inner mouth from the artwork. The edge
+        // feathers into the original pixels instead of cutting a large oval.
         const centerX = width * settings.mouthX / 100;
         const centerY = height * settings.mouthY / 100;
-        const radiusX = width * MOUTH_BASE_WIDTH / 100 / 2;
-        const radiusY = height * MOUTH_BASE_HEIGHT / 100 / 2;
+        const radiusX = width * MOUTH_WIDTH / 100 / 2;
+        const radiusY = height * MOUTH_HEIGHT / 100 / 2;
         mascotContext.globalCompositeOperation = "destination-out";
-        mascotContext.beginPath();
-        mascotContext.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
-        mascotContext.fill();
+        paintSoftMouthGradient(mascotContext, centerX, centerY, radiusX, radiusY, [
+          [0, "rgba(0,0,0,1)"],
+          [0.78, "rgba(0,0,0,0.96)"],
+          [1, "rgba(0,0,0,0)"]
+        ]);
         mascotContext.restore();
         updateCompositeTexture();
       }
@@ -489,10 +511,10 @@
       }
 
       function configureMouthCanvasResolution() {
-        // Keep a high-DPI backing store even in OBS, which often reports DPR=1.
+        // Keep a high-DPI backing store while matching the compact mouth aspect.
         const dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
         const targetWidth = Math.round(512 * dpr);
-        const targetHeight = Math.round(298 * dpr);
+        const targetHeight = Math.round(targetWidth / MOUTH_CROP_ASPECT);
         if (mouthCanvas.width !== targetWidth || mouthCanvas.height !== targetHeight) {
           mouthCanvas.width = targetWidth;
           mouthCanvas.height = targetHeight;
@@ -627,37 +649,51 @@
       }
 
       function updateCompositeTexture() {
-        if (!compositeCanvas || !compositeContext || !mascotImage ||
-            !mascotImage.complete || !mascotImage.naturalWidth) return;
+        if (!compositeCanvas || !compositeContext || !mouthLayerContext ||
+            !mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
 
         const w = compositeCanvas.width;
         const h = compositeCanvas.height;
         const mx = w * settings.mouthX / 100;
         const my = h * settings.mouthY / 100;
-        const mw = w * MOUTH_BASE_WIDTH / 100;
-        const mh = h * MOUTH_BASE_HEIGHT / 100;
+        const mouthWidth = w * MOUTH_WIDTH / 100;
+        const mouthHeight = h * MOUTH_HEIGHT / 100;
+        const radiusX = mouthWidth / 2;
+        const radiusY = mouthHeight / 2;
+        const left = mx - radiusX;
+        const top = my - radiusY;
 
-        // Clear and rebuild a single composite every time. The old mascot
-        // mouth is transparent; the live crop is clipped to that exact oval.
         compositeContext.save();
         compositeContext.globalCompositeOperation = "source-over";
         compositeContext.globalAlpha = 1;
         compositeContext.clearRect(0, 0, w, h);
         compositeContext.drawImage(mascotCanvas, 0, 0, w, h);
 
-        compositeContext.beginPath();
-        compositeContext.ellipse(mx, my, mw / 2, mh / 2, 0, 0, Math.PI * 2);
-        compositeContext.clip();
-
+        // Draw exactly one compact mouth into its own cleared layer, then fade
+        // its perimeter with a radial alpha mask. There is no outer oval fill.
         if (faceVisible && webcamOpacity > 0.01) {
+          mouthLayerContext.save();
+          mouthLayerContext.globalCompositeOperation = "source-over";
+          mouthLayerContext.globalAlpha = 1;
+          mouthLayerContext.clearRect(0, 0, mouthLayerCanvas.width, mouthLayerCanvas.height);
+          mouthLayerContext.drawImage(mouthCanvas, left, top, mouthWidth, mouthHeight);
+          mouthLayerContext.globalCompositeOperation = "destination-in";
+          paintSoftMouthGradient(mouthLayerContext, mx, my, radiusX, radiusY, [
+            [0, "rgba(0,0,0,1)"],
+            [0.78, "rgba(0,0,0,0.96)"],
+            [1, "rgba(0,0,0,0)"]
+          ]);
+          mouthLayerContext.restore();
+
           compositeContext.globalAlpha = webcamOpacity;
-          compositeContext.drawImage(mouthCanvas, mx - mw / 2, my - mh / 2, mw, mh);
+          compositeContext.drawImage(mouthLayerCanvas, 0, 0, w, h);
         } else {
-          compositeContext.globalAlpha = 1;
-          compositeContext.fillStyle = "#171019";
-          compositeContext.beginPath();
-          compositeContext.ellipse(mx, my, mw * 0.31, mh * 0.13, 0, 0, Math.PI * 2);
-          compositeContext.fill();
+          compositeContext.globalAlpha = closedMouthOpacity;
+          paintSoftMouthGradient(compositeContext, mx, my, radiusX, radiusY, [
+            [0, "rgba(9,6,10,0.96)"],
+            [0.72, "rgba(13,9,15,0.9)"],
+            [1, "rgba(18,13,20,0)"]
+          ]);
         }
         compositeContext.restore();
 
