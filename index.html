@@ -633,8 +633,8 @@
           headMesh.rotation.y += (currentPose.yaw*Math.PI/180-headMesh.rotation.y)*a;
           headMesh.rotation.z += (currentPose.roll*Math.PI/180-headMesh.rotation.z)*a;
           headMesh.position.x += (currentPose.x/110-headMesh.position.x)*a;
-          headMesh.position.y += (-currentPose.y/110-headMesh.position.y)*a;
-          headMesh.position.y += (smoothedVoice*.025+Math.sin(now/1000*1.65)*.004)*.12;
+          const bobTarget=-currentPose.y/110 + smoothedVoice*.025 + Math.sin(now/1000*1.65)*.004;
+          headMesh.position.y += (bobTarget-headMesh.position.y)*a;
           renderer.render(scene,camera3D);
         }
         window.requestAnimationFrame(animationLoop);
