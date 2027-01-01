@@ -392,8 +392,8 @@
       };
       // Use the smaller inner mouth only; the former full-size backdrop oval
       // is intentionally removed from all drawing and crop geometry.
-      const MOUTH_WIDTH = 18.5;
-      const MOUTH_HEIGHT = 14.8;
+      const MOUTH_WIDTH = 18.0;
+      const MOUTH_HEIGHT = 4.44;
       const FACE_LOST_DELAY = 500;
       const OUTFIT_PRESETS = {
         default: { name:"Default Solo", eyeStyle:"none" },
@@ -593,6 +593,28 @@
         outputs.micBounce.textContent = settings.micBounce.toFixed(2) + "×";
       }
 
+      function eraseOriginalRightCapSliver(context, width, height) {
+        if (outfitLayers.hat !== "psychedelic") return;
+        context.save();
+        context.globalCompositeOperation = "destination-out";
+        context.beginPath();
+        context.moveTo(width * 0.724, height * 0.332);
+        context.bezierCurveTo(
+          width * 0.738, height * 0.336,
+          width * 0.751, height * 0.349,
+          width * 0.758, height * 0.362
+        );
+        context.lineTo(width * 0.748, height * 0.377);
+        context.bezierCurveTo(
+          width * 0.737, height * 0.365,
+          width * 0.726, height * 0.357,
+          width * 0.716, height * 0.352
+        );
+        context.closePath();
+        context.fill();
+        context.restore();
+      }
+
       function eraseBaseOutfitAccessories(context, width, height) {
         if (outfitLayers.hat && outfitLayers.hat !== "psychedelic") {
           context.save();
@@ -651,6 +673,7 @@
         mascotContext.clearRect(0, 0, width, height);
         mascotContext.drawImage(mascotImage, 0, 0, width, height);
         eraseBaseOutfitAccessories(mascotContext, width, height);
+        eraseOriginalRightCapSliver(mascotContext, width, height);
         if (outfitLayers.hat === "psychedelic") drawPsychedelicHat(width, height);
         mascotContext.restore();
         updateCompositeTexture();
@@ -703,31 +726,7 @@
 
             window.setNugOutfit = setNugOutfit;
 
-      function drawHeadphoneBandOnTop(context, width, height) {
-        context.save();
-        context.globalCompositeOperation = "source-over";
-        context.globalAlpha = 1;
-        context.shadowColor = "rgba(0,0,0,0.42)";
-        context.shadowBlur = width * 0.004;
-        context.beginPath();
-        context.moveTo(width * 0.17, height * 0.19);
-        context.bezierCurveTo(width * 0.27, height * 0.045, width * 0.73, height * 0.045, width * 0.83, height * 0.19);
-        context.lineTo(width * 0.84, height * 0.225);
-        context.bezierCurveTo(width * 0.73, height * 0.115, width * 0.27, height * 0.115, width * 0.16, height * 0.225);
-        context.closePath();
-        const band = context.createLinearGradient(0, height * 0.08, 0, height * 0.23);
-        band.addColorStop(0, "#090a11");
-        band.addColorStop(0.42, "#202330");
-        band.addColorStop(0.72, "#10121c");
-        band.addColorStop(1, "#05060b");
-        context.fillStyle = band;
-        context.fill();
-        context.shadowBlur = 0;
-        context.strokeStyle = "rgba(115,121,140,0.48)";
-        context.lineWidth = Math.max(1.5, width * 0.0025);
-        context.stroke();
-        context.restore();
-      }
+      // No extra vector headphone arch is painted over the swirled crown.
 
             function drawCrown(context, width, height) {
         const left = width * 0.225, right = width * 0.775, baseY = height * 0.345;
@@ -980,8 +979,7 @@
           context.restore();
         }
 
-        // Dedicated black headphone arch always stays above the chosen hat.
-        drawHeadphoneBandOnTop(context, width, height);
+        // The original headphone hardware remains visible in the untouched base artwork.
       }
 
             function parsePresetFromText(value) {
@@ -1599,14 +1597,16 @@
       }
 
             const MOUTH_PALETTES = {
-        clean:{ highlight:"#f7b0be", upper:"#d95d83", lower:"#b83a67", deep:"#812744", outline:"#68203c", crease:"rgba(69,12,38,0.85)" },
-        grillz:{ highlight:"#ffc0cd", upper:"#df668d", lower:"#c04470", deep:"#8a294c", outline:"#64203b", crease:"rgba(69,12,38,0.88)" },
-        smoke:{ highlight:"#d6a6d6", upper:"#a55a94", lower:"#824078", deep:"#4e244e", outline:"#391a3e", crease:"rgba(39,12,43,0.88)" },
-        buckteeth:{ highlight:"#ffc0c9", upper:"#e36e89", lower:"#bd4b6c", deep:"#812843", outline:"#641c3a", crease:"rgba(69,12,38,0.85)" },
-        laugh:{ highlight:"#ffb7c5", upper:"#f0517e", lower:"#ce326a", deep:"#87183e", outline:"#65112f", crease:"rgba(69,9,31,0.9)" }
+        clean:{ highlight:"#c99088", upper:"#a9655e", lower:"#8e4b48", deep:"#642f35", outline:"#48242a", crease:"rgba(60,29,34,0.82)" },
+        grillz:{ highlight:"#d39b91", upper:"#ae6c63", lower:"#96504c", deep:"#682e36", outline:"#4b242c", crease:"rgba(60,29,34,0.84)" },
+        smoke:{ highlight:"#bd91ad", upper:"#946580", lower:"#78506b", deep:"#503047", outline:"#382238", crease:"rgba(44,28,43,0.84)" },
+        buckteeth:{ highlight:"#d19a8f", upper:"#ad6b62", lower:"#914d49", deep:"#652f37", outline:"#48242d", crease:"rgba(60,29,34,0.84)" },
+        laugh:{ highlight:"#d99b91", upper:"#b86d65", lower:"#9b4d51", deep:"#6e303c", outline:"#4d202d", crease:"rgba(60,25,35,0.86)" }
       };
 
-      function drawCleanDefaultMouth(context, g, now) {
+
+
+            function drawCleanDefaultMouth(context, g, now) {
         drawExpressiveLips(context, g, now, "normal", MOUTH_PALETTES.clean);
       }
       function drawGoldGrillzMouth(context, g, now) {
