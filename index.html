@@ -124,41 +124,32 @@
     #panel-toggle:hover { border-color:#8dffb1; color:#fff; }
     .panel-heading { padding-right:52px; }
     body.panel-collapsed #calibration-panel {
-      left: auto;
-      right: 14px;
-      bottom: max(14px, env(safe-area-inset-bottom));
-      width: 0;
-      min-width: 0;
-      height: 0;
-      max-height: 0;
-      padding: 0;
-      overflow: visible;
-      border: 0;
-      border-radius: 0;
-      background: transparent;
-      box-shadow: none;
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-      opacity: 1;
-      visibility: visible;
-      pointer-events: none;
-      transform: none;
-      transition: none;
+      display: none !important;
     }
-    body.panel-collapsed #calibration-panel > :not(#panel-toggle) { display:none !important; }
-    body.panel-collapsed #panel-toggle {
+    #panel-popout {
+      display: none;
       position: fixed;
-      top: auto;
-      right: 14px;
-      bottom: max(14px, env(safe-area-inset-bottom));
-      left: auto;
-      width: 46px;
-      height: 38px;
-      border-radius: 11px;
+      right: 16px;
+      bottom: 16px;
+      z-index: 9999;
+      min-width: 58px;
+      height: 42px;
+      padding: 0 16px;
+      border: 1px solid rgba(88,255,145,.62);
+      border-radius: 999px;
+      color: #d8ffe4;
+      background: linear-gradient(145deg,rgba(8,30,36,.98),rgba(13,25,42,.98));
+      box-shadow: 0 5px 20px rgba(0,0,0,.48),0 0 16px rgba(72,255,139,.18);
+      font: 800 15px/1 ui-monospace,monospace;
+      letter-spacing: -.08em;
+      cursor: pointer;
       pointer-events: auto;
-      font-size: 15px;
     }
-    .panel-heading {
+    body.panel-collapsed #panel-popout { display: inline-flex; align-items:center; justify-content:center; }
+    #panel-popout:hover { border-color:#8dffb1; color:#fff; transform:translateY(-1px); }
+
+
+          .panel-heading {
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -358,6 +349,7 @@
       <div style="display:flex;gap:8px;align-items:center"><button id="copy-obs-link" type="button">Copy OBS Link</button><button id="reset-settings" type="button">Reset</button></div>
     </div>
   </section>
+  <button id="panel-popout" type="button" aria-label="Open settings panel" aria-expanded="false">&gt;&lt;</button>
 
   <script>
     (function () {
@@ -427,12 +419,13 @@
       const bridgeStatus = document.getElementById("outfit-bridge-status");
       const outfitToast = document.getElementById("outfit-toast");
       const outfitButtons = Array.from(document.querySelectorAll("[data-outfit]"));
-      const neutralFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
+      const neutralFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0, leftGazeX:0, leftGazeY:0, rightGazeX:0, rightGazeY:0, leftBlink:0, rightBlink:0 };
       const status = document.getElementById("status");
       const queryParams = new URLSearchParams(window.location.search);
       const setupMode = queryParams.get("setup") === "1";
       const forceCleanPanel = queryParams.get("obs") === "1" || queryParams.get("clean") === "1";
       const panelToggle = document.getElementById("panel-toggle");
+      const panelPopout = document.getElementById("panel-popout");
       let savedPanelState = null;
       try { savedPanelState = localStorage.getItem(PANEL_STATE_KEY); } catch (_) {}
       let panelCollapsed = forceCleanPanel || savedPanelState === "1" || (savedPanelState !== "0" && !setupMode);
@@ -497,8 +490,8 @@
       let outfitToastHandle = null;
       let outfitBroadcast = null;
       let lastBridgeEventKey = "";
-      let currentFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
-      let targetFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
+      let currentFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0, leftGazeX:0, leftGazeY:0, rightGazeX:0, rightGazeY:0, leftBlink:0, rightBlink:0 };
+      let targetFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0, leftGazeX:0, leftGazeY:0, rightGazeX:0, rightGazeY:0, leftBlink:0, rightBlink:0 };
       let THREE = null, renderer = null, scene = null, camera3D = null, headMesh = null, headTexture = null;
       let compositeCanvas = null, compositeContext = null;
       let featureCanvas = null, featureContext = null;
@@ -525,7 +518,9 @@
         body.classList.toggle("panel-open", !panelCollapsed);
         panelToggle.textContent = panelCollapsed ? "><" : "-";
         panelToggle.setAttribute("aria-expanded", String(!panelCollapsed));
-        panelToggle.setAttribute("aria-label", panelCollapsed ? "Expand settings panel" : "Collapse settings panel");
+        panelToggle.setAttribute("aria-label", "Collapse settings panel");
+        panelPopout.setAttribute("aria-expanded", String(!panelCollapsed));
+        panelPopout.setAttribute("aria-label", "Open settings panel");
         if (persist !== false) {
           try { localStorage.setItem(PANEL_STATE_KEY, panelCollapsed ? "1" : "0"); } catch (_) {}
         }
@@ -1102,7 +1097,10 @@
       });
 
       panelToggle.addEventListener("click", function () {
-        setPanelCollapsed(!panelCollapsed, true);
+        setPanelCollapsed(true, true);
+      });
+      panelPopout.addEventListener("click", function () {
+        setPanelCollapsed(false, true);
       });
 
       outfitButtons.forEach(function (button) {
@@ -1239,43 +1237,45 @@
         const mouthWidthRatio = distance2D(mouthLeft, mouthRight) / faceWidth;
         const mouthOpenRatio = distance2D(upperLip, lowerLip) / faceWidth;
 
-        const eyeAspectRatio = function (leftCorner, rightCorner, upperA, upperB, lowerA, lowerB) {
-          const width = Math.max(0.0001, distance2D(landmarks[leftCorner], landmarks[rightCorner]));
-          const upper = (landmarks[upperA].y + landmarks[upperB].y) / 2;
-          const lower = (landmarks[lowerA].y + landmarks[lowerB].y) / 2;
-          return Math.abs(lower - upper) / width;
-        };
-        const leftEar = eyeAspectRatio(33, 133, 159, 158, 145, 153);
-        const rightEar = eyeAspectRatio(362, 263, 386, 385, 374, 380);
-        const ear = (leftEar + rightEar) / 2;
-        const blink = clamp((0.19 - ear) / 0.12, 0, 1);
+        const eyeMetrics = function (leftCorner, rightCorner, upperA, upperB, lowerA, lowerB, irisIndex) {
+          const a = landmarks[leftCorner], b = landmarks[rightCorner];
+          const width = Math.max(0.0001, distance2D(a, b));
+          const upperY = (landmarks[upperA].y + landmarks[upperB].y) / 2;
+          const lowerY = (landmarks[lowerA].y + landmarks[lowerB].y) / 2;
+          const eyeHeight = Math.max(0.002, Math.abs(lowerY - upperY));
+          const eyeCenterX = (a.x + b.x) / 2;
+          const eyeCenterY = (upperY + lowerY) / 2;
+          const ear = eyeHeight / width;
+          const blink = clamp((0.19 - ear) / 0.12, 0, 1);
+          let gazeX = 0, gazeY = 0;
 
-        let gazeX = 0, gazeY = 0;
-        if (landmarks.length > 477) {
-          const gazeForEye = function (irisIndex, cornerA, cornerB) {
+          // Face Landmarker returns iris centers at 468 (image-left eye)
+          // and 473 (image-right eye). Each eye is measured independently.
+          if (landmarks.length >= 478 && landmarks[irisIndex]) {
             const iris = landmarks[irisIndex];
-            const a = landmarks[cornerA], b = landmarks[cornerB];
-            const eyeWidth = Math.max(0.0001, distance2D(a, b));
-            const eyeCenterX = (a.x + b.x) / 2, eyeCenterY = (a.y + b.y) / 2;
-            return {
-              x: clamp((iris.x - eyeCenterX) / (eyeWidth * 0.31), -1, 1),
-              y: clamp((iris.y - eyeCenterY) / (eyeWidth * 0.30), -1, 1)
-            };
-          };
-          const gazeA = gazeForEye(468, 33, 133), gazeB = gazeForEye(473, 362, 263);
-          gazeX = (gazeA.x + gazeB.x) / 2;
-          gazeY = (gazeA.y + gazeB.y) / 2;
-        }
+            gazeX = clamp((iris.x - eyeCenterX) / (width * 0.27), -1, 1);
+            gazeY = clamp((iris.y - eyeCenterY) / (eyeHeight * 0.58), -1, 1);
+          }
+          return { gazeX:gazeX, gazeY:gazeY, blink:blink };
+        };
+
+        const leftEye = eyeMetrics(33, 133, 159, 158, 145, 153, 468);
+        const rightEye = eyeMetrics(362, 263, 386, 385, 374, 380, 473);
+        const gazeX = (leftEye.gazeX + rightEye.gazeX) / 2;
+        const gazeY = (leftEye.gazeY + rightEye.gazeY) / 2;
+        const blink = Math.max(leftEye.blink, rightEye.blink);
 
         return {
           mouthOpen: clamp((mouthOpenRatio - 0.012) / 0.075, 0, 1),
           mouthWidth: clamp(mouthWidthRatio / 0.37, 0.72, 1.42),
           smile: clamp((mouthCenterY - cornerY) / (faceWidth * 0.055), -1, 1),
-          gazeX: gazeX, gazeY: gazeY, blink: blink
+          gazeX:gazeX, gazeY:gazeY, blink:blink,
+          leftGazeX:leftEye.gazeX, leftGazeY:leftEye.gazeY, leftBlink:leftEye.blink,
+          rightGazeX:rightEye.gazeX, rightGazeY:rightEye.gazeY, rightBlink:rightEye.blink
         };
       }
 
-      function measureVoice() {
+            function measureVoice() {
         if (!analyser || !analyserBuffer || settings.micBounce <= 0) return 0;
         analyser.getByteTimeDomainData(analyserBuffer);
         let sum = 0;
@@ -1302,7 +1302,7 @@
         ["mouthOpen", "mouthWidth", "smile"].forEach(function (key) {
           currentFaceMetrics[key] = lerp(currentFaceMetrics[key], targetFaceMetrics[key], mouthAmount);
         });
-        ["gazeX", "gazeY", "blink"].forEach(function (key) {
+        ["gazeX", "gazeY", "blink", "leftGazeX", "leftGazeY", "rightGazeX", "rightGazeY", "leftBlink", "rightBlink"].forEach(function (key) {
           currentFaceMetrics[key] = lerp(currentFaceMetrics[key], targetFaceMetrics[key], eyeAmount);
         });
       }
@@ -1808,8 +1808,9 @@
         const rx = w * 0.043 * size, ry = h * 0.027 * size;
         const spacing = w * 0.112 * size;
         const pulse = clamp(0.5 + 0.5 * Math.sin(now * 0.006) + smoothedVoice * 0.7, 0, 1);
-        const gazeX = currentFaceMetrics.gazeX, gazeY = currentFaceMetrics.gazeY;
-        const blink = currentFaceMetrics.blink;
+        const leftGazeX = currentFaceMetrics.leftGazeX, leftGazeY = currentFaceMetrics.leftGazeY;
+        const rightGazeX = currentFaceMetrics.rightGazeX, rightGazeY = currentFaceMetrics.rightGazeY;
+        const leftBlink = currentFaceMetrics.leftBlink, rightBlink = currentFaceMetrics.rightBlink;
 
         if (style === "visor") {
           context.save();
@@ -1829,8 +1830,8 @@
           context.stroke();
           context.restore();
         }
-        drawSingleCartoonEye(context, cx - spacing, cy, rx, ry, gazeX, gazeY, blink, style, currentFaceMetrics.smile, pulse);
-        drawSingleCartoonEye(context, cx + spacing, cy, rx, ry, gazeX, gazeY, blink, style, currentFaceMetrics.smile, pulse);
+        drawSingleCartoonEye(context, cx - spacing, cy, rx, ry, leftGazeX, leftGazeY, leftBlink, style, currentFaceMetrics.smile, pulse);
+        drawSingleCartoonEye(context, cx + spacing, cy, rx, ry, rightGazeX, rightGazeY, rightBlink, style, currentFaceMetrics.smile, pulse);
       }
 
       function updateCompositeTexture(now) {
