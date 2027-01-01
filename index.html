@@ -210,7 +210,7 @@
   <main id="stage" aria-label="Transparent 1024 by 1024 Solo Nug face-tracking overlay">
     <div id="artwork">
       <div id="mouth-window" aria-hidden="true">
-        <canvas id="mouth-feed" width="512" height="298"></canvas>
+        <canvas id="mouth-feed" width="1024" height="596"></canvas>
       </div>
       <canvas id="mascot-canvas" aria-label="Solo Nug mascot"></canvas>
       <canvas id="three-canvas" aria-label="3D Solo Nug mascot"></canvas>
@@ -238,7 +238,7 @@
       <div class="control">
         <label for="mouth-zoom">Mouth Zoom</label>
         <output id="mouth-zoom-value" for="mouth-zoom">1.00×</output>
-        <input id="mouth-zoom" type="range" min="0.65" max="2.4" step="0.01" value="1" />
+        <input id="mouth-zoom" type="range" min="0.65" max="5.0" step="0.05" value="1" />
       </div>
       <div class="control">
         <label for="head-sensitivity">Head Tracking Sensitivity</label>
@@ -358,7 +358,7 @@
           settings.mouthY = clamp(Number.isFinite(saved.mouthY) ? saved.mouthY :
             (Number.isFinite(saved.y) ? saved.y : DEFAULTS.mouthY), 55, 68);
           settings.mouthZoom = clamp(Number.isFinite(saved.mouthZoom) ? saved.mouthZoom :
-            (Number.isFinite(saved.zoom) ? saved.zoom : DEFAULTS.mouthZoom), 0.65, 2.4);
+            (Number.isFinite(saved.zoom) ? saved.zoom : DEFAULTS.mouthZoom), 0.65, 5.0);
           settings.headSensitivity = clamp(Number.isFinite(saved.headSensitivity) ?
             saved.headSensitivity : DEFAULTS.headSensitivity, 0.35, 2);
           settings.smoothing = clamp(Number.isFinite(saved.smoothing) ?
@@ -526,8 +526,24 @@
         };
       }
 
+      function configureMouthCanvasResolution() {
+        // Keep a high-DPI backing store even in OBS, which often reports DPR=1.
+        const dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
+        const targetWidth = Math.round(512 * dpr);
+        const targetHeight = Math.round(298 * dpr);
+        if (mouthCanvas.width !== targetWidth || mouthCanvas.height !== targetHeight) {
+          mouthCanvas.width = targetWidth;
+          mouthCanvas.height = targetHeight;
+        }
+        mouthContext.imageSmoothingEnabled = true;
+        mouthContext.imageSmoothingQuality = "high";
+      }
+
       function renderMouthCrop(landmarks) {
         if (webcam.readyState < 2 || !webcam.videoWidth || !webcam.videoHeight) return;
+        configureMouthCanvasResolution();
+        mouthContext.imageSmoothingEnabled = true;
+        mouthContext.imageSmoothingQuality = "high";
         const width = webcam.videoWidth;
         const height = webcam.videoHeight;
         let centerX = width * 0.5;
@@ -542,9 +558,9 @@
           centerX = ((lipLeft.x + lipRight.x) / 2) * width;
           centerY = ((upperLip.y + lowerLip.y) / 2) * height;
           const lipWidth = Math.abs(lipRight.x - lipLeft.x) * width;
-          cropWidth = clamp(lipWidth * 2.35 / settings.mouthZoom, width * 0.15, width * 0.58);
+          cropWidth = clamp(lipWidth * 2.35 / settings.mouthZoom, width * 0.06, width * 0.58);
         } else {
-          cropWidth = clamp(cropWidth / settings.mouthZoom, width * 0.15, width * 0.58);
+          cropWidth = clamp(cropWidth / settings.mouthZoom, width * 0.06, width * 0.58);
         }
 
         const cropHeight = Math.min(height * 0.88, cropWidth / MOUTH_CROP_ASPECT);
@@ -718,14 +734,15 @@
           setStatus("Requesting camera + microphone…", "");
           mediaStream = await navigator.mediaDevices.getUserMedia({
             video: {
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-              frameRate: { ideal: 30, max: 30 }
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              frameRate: { ideal: 60 }
             },
             audio: true
           });
           webcam.srcObject = mediaStream;
           await webcam.play();
+          configureMouthCanvasResolution();
           renderMouthCrop(null);
 
           const AudioContextClass = window.AudioContext || window.webkitAudioContext;
