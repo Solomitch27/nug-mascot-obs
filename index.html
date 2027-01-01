@@ -724,6 +724,47 @@
         setStatus("Face Landmarker ready · looking for your face", "good");
       }
 
+      async function requestCameraStreamWithFallback() {
+        const attempts = [
+          {
+            label: "1080p",
+            constraints: {
+              video: { width: { ideal: 1920 }, height: { ideal: 1080 } },
+              audio: true
+            }
+          },
+          {
+            label: "720p",
+            constraints: {
+              video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+              audio: true
+            }
+          },
+          {
+            label: "default camera mode",
+            constraints: { video: true, audio: true }
+          }
+        ];
+
+        let lastError = null;
+        for (let index = 0; index < attempts.length; index++) {
+          const attempt = attempts[index];
+          try {
+            setStatus("Requesting camera + microphone · " + attempt.label + "…", "");
+            return await navigator.mediaDevices.getUserMedia(attempt.constraints);
+          } catch (error) {
+            lastError = error;
+            const name = error && error.name ? error.name : "Camera error";
+            // A denied permission cannot be fixed by lowering resolution.
+            if (name === "NotAllowedError" || name === "SecurityError") throw error;
+            if (index < attempts.length - 1) {
+              setStatus(name + " at " + attempt.label + " · trying fallback…", "warn");
+            }
+          }
+        }
+        throw lastError || new Error("Unable to start camera or microphone");
+      }
+
       async function startCameraAndMicrophone() {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           setStatus("Camera access requires HTTPS and browser permission", "warn");
@@ -731,15 +772,7 @@
         }
 
         try {
-          setStatus("Requesting camera + microphone…", "");
-          mediaStream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              width: { ideal: 1920 },
-              height: { ideal: 1080 },
-              frameRate: { ideal: 60 }
-            },
-            audio: true
-          });
+          mediaStream = await requestCameraStreamWithFallback();
           webcam.srcObject = mediaStream;
           await webcam.play();
           configureMouthCanvasResolution();
