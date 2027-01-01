@@ -475,6 +475,18 @@
       let trackerFailureShown = false;
       let lastFaceSeenAt = 0;
       let activeOutfit = "default";
+      // Each outfit is a complete layer set; swaps clear every channel first.
+      let outfitLayers = { hat:"psychedelic", glasses:"pit-vipers", chain:false, aura:null };
+      function applyOutfitLayers(key) {
+        outfitLayers = { hat:null, glasses:null, chain:false, aura:null };
+        switch (key) {
+          case "default": outfitLayers = { hat:"psychedelic", glasses:"pit-vipers", chain:false, aura:null }; break;
+          case "vip": outfitLayers = { hat:"crown", glasses:"dollar-sign", chain:true, aura:null }; break;
+          case "couchlock": outfitLayers = { hat:"beanie", glasses:"bloodshot", chain:false, aura:null }; break;
+          case "cjo": outfitLayers = { hat:"psychedelic", glasses:"neon-visor", chain:false, aura:"cjo" }; break;
+          case "party": outfitLayers = { hat:"propeller", glasses:"googly", chain:false, aura:"party" }; break;
+        }
+      }
       let outfitResetHandle = null;
       let outfitToastHandle = null;
       let outfitBroadcast = null;
@@ -596,54 +608,25 @@
       function drawPsychedelicHat(width, height) {
         if (!psychedelicHatImage || !psychedelicHatImage.complete ||
             !psychedelicHatImage.naturalWidth || !psychedelicHatImage.naturalHeight) return;
-
-        // Preserve the isolated cap PNG's native proportions. Its wider,
-        // correctly fitted silhouette covers the previous cap without
-        // stretching the swirled crown or curved brim.
-        // Slightly enlarge and lower the cap so its swirled texture runs
-        // behind the headband far enough to hide the original dark wedge.
-        // The original headband is repainted afterward as the topmost layer.
+        // Render the isolated cap cleanly. The broad drop shadow and the
+        // original-image arch repaint were the grey dome artifact sources.
         const hatWidth = width * 0.70;
-        const hatHeight = hatWidth *
-          (psychedelicHatImage.naturalHeight / psychedelicHatImage.naturalWidth);
+        const hatHeight = hatWidth * (psychedelicHatImage.naturalHeight / psychedelicHatImage.naturalWidth);
         const hatX = (width - hatWidth) / 2;
         const hatY = height * 0.002;
-
         mascotContext.save();
         mascotContext.globalCompositeOperation = "source-over";
         mascotContext.globalAlpha = 1;
-        mascotContext.filter = "brightness(0.985) contrast(1.035) saturate(1.045)";
-        mascotContext.shadowColor = "rgba(10, 4, 20, 0.34)";
-        mascotContext.shadowBlur = width * 0.008;
-        mascotContext.shadowOffsetY = height * 0.002;
+        mascotContext.filter = "brightness(1) contrast(1.035) saturate(1.045)";
+        mascotContext.shadowColor = "transparent";
+        mascotContext.shadowBlur = 0;
+        mascotContext.shadowOffsetX = 0;
+        mascotContext.shadowOffsetY = 0;
         mascotContext.drawImage(psychedelicHatImage, hatX, hatY, hatWidth, hatHeight);
-        mascotContext.restore();
-
-        // Restore the original headphone arch from the base artwork so the
-        // replacement cap sits beneath it, not on top of the headband.
-        mascotContext.save();
-        mascotContext.globalCompositeOperation = "source-over";
-        mascotContext.globalAlpha = 1;
-        mascotContext.beginPath();
-        mascotContext.moveTo(width * 0.17, height * 0.19);
-        mascotContext.bezierCurveTo(
-          width * 0.27, height * 0.045,
-          width * 0.73, height * 0.045,
-          width * 0.83, height * 0.19
-        );
-        mascotContext.lineTo(width * 0.84, height * 0.225);
-        mascotContext.bezierCurveTo(
-          width * 0.73, height * 0.115,
-          width * 0.27, height * 0.115,
-          width * 0.16, height * 0.225
-        );
-        mascotContext.closePath();
-        mascotContext.clip();
-        mascotContext.drawImage(mascotImage, 0, 0, width, height);
         mascotContext.restore();
       }
 
-      function drawMascotWithMouthOpening() {
+            function drawMascotWithMouthOpening() {
         if (!mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
         const width = mascotImage.naturalWidth;
         const height = mascotImage.naturalHeight;
@@ -657,7 +640,7 @@
         mascotContext.globalAlpha = 1;
         mascotContext.clearRect(0, 0, width, height);
         mascotContext.drawImage(mascotImage, 0, 0, width, height);
-        drawPsychedelicHat(width, height);
+        if (outfitLayers.hat === "psychedelic") drawPsychedelicHat(width, height);
 
         // Remove only the compact inner mouth from the artwork. The edge
         // feathers into the original pixels instead of cutting a large oval.
@@ -692,6 +675,11 @@
         const preset = OUTFIT_PRESETS[key];
         if (!preset) return false;
         const opts = options || {};
+
+        // Explicitly clear hat, glasses, chain, and aura before equipping.
+        outfitLayers = { hat:null, glasses:null, chain:false, aura:null };
+        applyOutfitLayers(key);
+
         activeOutfit = key;
         settings.activeOutfit = key;
         settings.eyeStyle = preset.eyeStyle;
@@ -715,50 +703,52 @@
         return true;
       }
 
-      window.setNugOutfit = setNugOutfit;
+            window.setNugOutfit = setNugOutfit;
 
       function drawHeadphoneBandOnTop(context, width, height) {
-        if (!mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
         context.save();
         context.globalCompositeOperation = "source-over";
         context.globalAlpha = 1;
+        context.shadowColor = "rgba(0,0,0,0.42)";
+        context.shadowBlur = width * 0.004;
         context.beginPath();
         context.moveTo(width * 0.17, height * 0.19);
-        context.bezierCurveTo(
-          width * 0.27, height * 0.045,
-          width * 0.73, height * 0.045,
-          width * 0.83, height * 0.19
-        );
+        context.bezierCurveTo(width * 0.27, height * 0.045, width * 0.73, height * 0.045, width * 0.83, height * 0.19);
         context.lineTo(width * 0.84, height * 0.225);
-        context.bezierCurveTo(
-          width * 0.73, height * 0.115,
-          width * 0.27, height * 0.115,
-          width * 0.16, height * 0.225
-        );
+        context.bezierCurveTo(width * 0.73, height * 0.115, width * 0.27, height * 0.115, width * 0.16, height * 0.225);
         context.closePath();
-        context.clip();
-        context.drawImage(mascotImage, 0, 0, width, height);
+        const band = context.createLinearGradient(0, height * 0.08, 0, height * 0.23);
+        band.addColorStop(0, "#090a11");
+        band.addColorStop(0.42, "#202330");
+        band.addColorStop(0.72, "#10121c");
+        band.addColorStop(1, "#05060b");
+        context.fillStyle = band;
+        context.fill();
+        context.shadowBlur = 0;
+        context.strokeStyle = "rgba(115,121,140,0.48)";
+        context.lineWidth = Math.max(1.5, width * 0.0025);
+        context.stroke();
         context.restore();
       }
 
-      function drawCrown(context, width, height) {
-        const left = width * 0.285, right = width * 0.715, baseY = height * 0.205;
+            function drawCrown(context, width, height) {
+        const left = width * 0.225, right = width * 0.775, baseY = height * 0.345;
         context.save();
-        context.shadowColor = "rgba(255,190,65,0.48)";
-        context.shadowBlur = width * 0.012;
+        context.shadowColor = "rgba(255,190,65,0.34)";
+        context.shadowBlur = width * 0.006;
         context.beginPath();
         context.moveTo(left, baseY);
-        context.lineTo(width * 0.255, height * 0.075);
-        context.lineTo(width * 0.385, height * 0.145);
+        context.lineTo(width * 0.215, height * 0.085);
+        context.lineTo(width * 0.365, height * 0.165);
         context.lineTo(width * 0.49, height * 0.035);
-        context.lineTo(width * 0.615, height * 0.145);
-        context.lineTo(width * 0.745, height * 0.075);
+        context.lineTo(width * 0.635, height * 0.165);
+        context.lineTo(width * 0.785, height * 0.085);
         context.lineTo(right, baseY);
-        context.quadraticCurveTo(width * 0.5, height * 0.25, left, baseY);
+        context.quadraticCurveTo(width * 0.5, height * 0.385, left, baseY);
         context.closePath();
         const gold = context.createLinearGradient(0, height * 0.04, 0, baseY);
         gold.addColorStop(0, "#fff3b0");
-        gold.addColorStop(0.38, "#e6ad32");
+        gold.addColorStop(0.36, "#e6ad32");
         gold.addColorStop(0.72, "#966018");
         gold.addColorStop(1, "#f4cd63");
         context.fillStyle = gold;
@@ -767,16 +757,33 @@
         context.strokeStyle = "#ffedaa";
         context.lineWidth = width * 0.004;
         context.stroke();
+
+        // Broad lower gold band conceals the original cap's lower edge.
+        context.beginPath();
+        context.moveTo(width * 0.225, height * 0.245);
+        context.quadraticCurveTo(width * 0.5, height * 0.315, width * 0.775, height * 0.245);
+        context.lineTo(width * 0.765, height * 0.335);
+        context.quadraticCurveTo(width * 0.5, height * 0.375, width * 0.235, height * 0.335);
+        context.closePath();
+        const band = context.createLinearGradient(0, height * 0.245, 0, height * 0.34);
+        band.addColorStop(0, "#fff0a0");
+        band.addColorStop(0.48, "#c98c22");
+        band.addColorStop(1, "#70420e");
+        context.fillStyle = band;
+        context.fill();
+        context.strokeStyle = "rgba(255,230,154,0.85)";
+        context.stroke();
+
         [0.34,0.49,0.64].forEach(function (x, i) {
           context.fillStyle = i === 1 ? "#61ff99" : "#b77cff";
           context.beginPath();
-          context.arc(width * x, height * (i === 1 ? 0.11 : 0.14), width * 0.012, 0, Math.PI * 2);
+          context.arc(width * x, height * (i === 1 ? 0.15 : 0.18), width * 0.012, 0, Math.PI * 2);
           context.fill();
         });
         context.restore();
       }
 
-      function drawCubanChain(context, width, height) {
+            function drawCubanChain(context, width, height) {
         context.save();
         context.shadowColor = "rgba(255,189,66,0.35)";
         context.shadowBlur = width * 0.01;
@@ -811,24 +818,63 @@
         context.restore();
       }
 
-      function drawBeanie(context, width, height) {
-        const x = width * 0.255, y = height * 0.045, w = width * 0.49, h = height * 0.255;
+      function drawDollarSignShades(context, width, height) {
+        const y = height * 0.405;
+        const lensW = width * 0.235, lensH = height * 0.135, gap = width * 0.018;
+        const leftX = width * 0.5 - gap / 2 - lensW;
+        const rightX = width * 0.5 + gap / 2;
         context.save();
-        context.shadowColor = "rgba(0,0,0,0.48)";
-        context.shadowBlur = width * 0.012;
+        context.lineWidth = width * 0.006;
+        context.shadowColor = "rgba(0,0,0,0.42)";
+        context.shadowBlur = width * 0.006;
+        const lens = context.createLinearGradient(0, y, 0, y + lensH);
+        lens.addColorStop(0, "rgba(9,20,27,0.98)");
+        lens.addColorStop(0.55, "rgba(28,55,58,0.97)");
+        lens.addColorStop(1, "rgba(8,14,22,0.99)");
+        [leftX,rightX].forEach(function (x) {
+          traceRoundedRect(context, x, y, lensW, lensH, lensH * 0.24);
+          context.fillStyle = lens;
+          context.fill();
+          context.strokeStyle = "#e4b64d";
+          context.stroke();
+        });
+        context.shadowBlur = 0;
+        context.strokeStyle = "#f2cb6c";
+        context.lineWidth = width * 0.008;
+        context.beginPath();
+        context.moveTo(leftX + lensW * 0.93, y + lensH * 0.28);
+        context.lineTo(rightX + lensW * 0.07, y + lensH * 0.28);
+        context.stroke();
+        context.font = "900 " + Math.round(width * 0.085) + "px Georgia, serif";
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        context.fillStyle = "#ffdf7b";
+        context.shadowColor = "rgba(255,194,75,0.65)";
+        context.shadowBlur = 5;
+        context.fillText("$", leftX + lensW * 0.5, y + lensH * 0.53);
+        context.fillText("$", rightX + lensW * 0.5, y + lensH * 0.53);
+        context.restore();
+      }
+
+      function drawBeanie(context, width, height) {
+        const x = width * 0.215, y = height * 0.025, w = width * 0.57, h = height * 0.315;
+        context.save();
+        context.shadowColor = "rgba(0,0,0,0.32)";
+        context.shadowBlur = width * 0.006;
         const knit = context.createLinearGradient(x, y, x + w, y + h);
         knit.addColorStop(0, "#20283a");
         knit.addColorStop(0.5, "#394052");
         knit.addColorStop(1, "#171b29");
         context.fillStyle = knit;
         context.beginPath();
-        context.moveTo(x + w * 0.06, y + h);
-        context.bezierCurveTo(x + w * 0.02, y + h * 0.22, x + w * 0.2, y, x + w * 0.5, y);
-        context.bezierCurveTo(x + w * 0.82, y, x + w * 0.99, y + h * 0.22, x + w * 0.94, y + h);
-        context.quadraticCurveTo(x + w * 0.5, y + h * 1.08, x + w * 0.06, y + h);
+        context.moveTo(x + w * 0.04, y + h);
+        context.bezierCurveTo(x + w * 0.015, y + h * 0.22, x + w * 0.2, y, x + w * 0.5, y);
+        context.bezierCurveTo(x + w * 0.82, y, x + w * 0.985, y + h * 0.22, x + w * 0.96, y + h);
+        context.quadraticCurveTo(x + w * 0.5, y + h * 1.04, x + w * 0.04, y + h);
         context.fill();
+        context.shadowBlur = 0;
         context.fillStyle = "#4e586a";
-        traceRoundedRect(context, x + w * 0.04, y + h * 0.79, w * 0.92, h * 0.22, h * 0.08);
+        traceRoundedRect(context, x + w * 0.025, y + h * 0.78, w * 0.95, h * 0.23, h * 0.08);
         context.fill();
         context.strokeStyle = "rgba(185,255,208,0.22)";
         context.lineWidth = width * 0.002;
@@ -842,7 +888,7 @@
         context.restore();
       }
 
-      function drawCjoHeadsetGlow(context, width, height, now) {
+            function drawCjoHeadsetGlow(context, width, height, now) {
         const pulse = 0.45 + 0.35 * (0.5 + 0.5 * Math.sin(now * 0.006));
         context.save();
         context.lineCap = "round";
@@ -870,9 +916,10 @@
 
       function drawPartyHat(context, width, height, now) {
         context.save();
-        context.shadowColor = "rgba(98,255,170,0.38)";
-        context.shadowBlur = width * 0.01;
-        const rainbow = context.createLinearGradient(width * 0.43, height * 0.02, width * 0.58, height * 0.24);
+        const x = width * 0.215, y = height * 0.025, w = width * 0.57, h = height * 0.315;
+        context.shadowColor = "rgba(98,255,170,0.24)";
+        context.shadowBlur = width * 0.006;
+        const rainbow = context.createLinearGradient(x, y, x + w, y + h);
         rainbow.addColorStop(0, "#ff4e88");
         rainbow.addColorStop(0.24, "#ffc64e");
         rainbow.addColorStop(0.48, "#59f58e");
@@ -880,20 +927,22 @@
         rainbow.addColorStop(1, "#b86bff");
         context.fillStyle = rainbow;
         context.beginPath();
-        context.moveTo(width * 0.36, height * 0.19);
-        context.lineTo(width * 0.5, height * 0.01);
-        context.lineTo(width * 0.64, height * 0.19);
+        context.moveTo(x, y + h * 0.9);
+        context.bezierCurveTo(x + w * 0.015, y + h * 0.36, x + w * 0.22, y + h * 0.06, x + w * 0.5, y);
+        context.bezierCurveTo(x + w * 0.78, y + h * 0.06, x + w * 0.985, y + h * 0.36, x + w, y + h * 0.9);
+        context.quadraticCurveTo(x + w * 0.5, y + h * 1.08, x, y + h * 0.9);
         context.closePath();
         context.fill();
         context.shadowBlur = 0;
-        context.strokeStyle = "rgba(255,255,255,0.85)";
-        context.lineWidth = width * 0.003;
+        context.strokeStyle = "rgba(255,255,255,0.88)";
+        context.lineWidth = height * 0.018;
         context.beginPath();
-        context.moveTo(width * 0.5, height * 0.01);
-        context.lineTo(width * 0.5, height * 0.22);
+        context.moveTo(x + w * 0.015, y + h * 0.88);
+        context.quadraticCurveTo(width * 0.5, y + h * 1.12, x + w * 0.985, y + h * 0.88);
         context.stroke();
+
         const angle = now * 0.004;
-        context.translate(width * 0.5, height * 0.015);
+        context.translate(width * 0.5, y + height * 0.01);
         context.rotate(angle);
         context.fillStyle = "#d6ff84";
         context.beginPath();
@@ -909,59 +958,35 @@
 
       function drawOutfitAccessories(context, now) {
         const width = compositeCanvas.width, height = compositeCanvas.height;
-        if (activeOutfit === "default") return;
+        const layers = outfitLayers;
 
-        if (activeOutfit === "vip") {
-          drawCrown(context, width, height);
-          drawCubanChain(context, width, height);
-          context.save();
-          context.font = "900 " + Math.round(width * 0.09) + "px Georgia, serif";
-          context.textAlign = "center";
-          context.textBaseline = "middle";
-          context.shadowColor = "rgba(255,194,75,0.75)";
-          context.shadowBlur = 7;
-          context.fillStyle = "#ffdf7b";
-          context.fillText("$", width * 0.39, height * 0.435);
-          context.fillText("$", width * 0.61, height * 0.435);
-          context.restore();
-        } else if (activeOutfit === "couchlock") {
-          drawBeanie(context, width, height);
-        } else if (activeOutfit === "cjo") {
+        // Each preset draws only its own replacement hat.
+        if (layers.hat === "crown") drawCrown(context, width, height);
+        else if (layers.hat === "beanie") drawBeanie(context, width, height);
+        else if (layers.hat === "propeller") drawPartyHat(context, width, height, now);
+
+        if (layers.chain) drawCubanChain(context, width, height);
+        if (layers.glasses === "dollar-sign") drawDollarSignShades(context, width, height);
+
+        if (layers.aura === "cjo") {
           drawCjoHeadsetGlow(context, width, height, now);
-          context.save();
-          const x = width * 0.28, y = height * 0.395, visorW = width * 0.44, visorH = height * 0.105;
-          context.shadowColor = "rgba(62,255,114,0.72)";
-          context.shadowBlur = 17;
-          const glass = context.createLinearGradient(x, y, x + visorW, y + visorH);
-          glass.addColorStop(0, "rgba(35,255,96,0.34)");
-          glass.addColorStop(0.5, "rgba(100,41,165,0.36)");
-          glass.addColorStop(1, "rgba(35,255,96,0.34)");
-          traceRoundedRect(context, x, y, visorW, visorH, visorH * 0.35);
-          context.fillStyle = glass;
-          context.fill();
-          context.strokeStyle = "#75ff92";
-          context.lineWidth = width * 0.004;
-          context.stroke();
-          context.restore();
-        } else if (activeOutfit === "party") {
+        } else if (layers.aura === "party") {
           context.save();
           context.strokeStyle = "rgba(91,255,178,0.34)";
           context.lineWidth = width * 0.012;
-          context.shadowColor = "rgba(89,255,167,0.7)";
-          context.shadowBlur = 22;
+          context.shadowColor = "rgba(89,255,167,0.58)";
+          context.shadowBlur = 18;
           context.beginPath();
           context.ellipse(width * 0.5, height * 0.48, width * 0.43, height * 0.42, 0, 0, Math.PI * 2);
           context.stroke();
           context.restore();
         }
 
-        // Bring the original black headphone band and pads back above each
-        // preset accessory so no hat or neon color spills onto the padding.
+        // Dedicated black headphone arch always stays above the chosen hat.
         drawHeadphoneBandOnTop(context, width, height);
-        if (activeOutfit === "party") drawPartyHat(context, width, height, now);
       }
 
-      function parsePresetFromText(value) {
+            function parsePresetFromText(value) {
         const text = String(value || "").toLowerCase();
         const tagged = text.match(/\[nug:(default|vip|couchlock|cjo|party)\]/i);
         if (tagged) return tagged[1].toLowerCase();
@@ -1091,6 +1116,7 @@
       document.getElementById("reset-settings").addEventListener("click", function () {
         window.clearTimeout(outfitResetHandle);
         activeOutfit = "default";
+        applyOutfitLayers("default");
         settings = Object.assign({}, DEFAULTS);
         saveSettings();
         syncControls();
@@ -1734,7 +1760,7 @@
 
         if (style === "visor") {
           context.save();
-          const visorWidth = spacing * 2 + rx * 2.45, visorHeight = ry * 2.75;
+          const visorWidth = Math.max(spacing * 2 + rx * 2.85, w * 0.515), visorHeight = ry * 2.95;
           const x = cx - visorWidth / 2, y = cy - visorHeight / 2;
           context.shadowColor = "rgba(91,255,95," + (0.34 + pulse * 0.38) + ")";
           context.shadowBlur = 14 + pulse * 10;
@@ -1918,6 +1944,7 @@
 
       loadSettings();
       activeOutfit = settings.activeOutfit || "default";
+      applyOutfitLayers(activeOutfit);
       setPanelCollapsed(panelCollapsed, false);
       syncControls();
       applyMouthLayout();
