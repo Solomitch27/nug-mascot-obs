@@ -156,6 +156,20 @@
     body.controls-popup-open #panel-popout,
     body.obs-mode #panel-popout { display:none !important; }
     #panel-popout:hover { border-color:#8dffb1; color:#fff; transform:translateY(-1px); }
+    /* Popup-blocked fallback: full-height in-page controls drawer. */
+    #controls-fallback-drawer { position:fixed; inset:0; z-index:100000; display:flex; justify-content:flex-end; }
+    .controls-drawer-backdrop { position:absolute; inset:0; background:rgba(3,5,9,.72); backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px); }
+    .controls-drawer-sheet { position:relative; z-index:1; display:flex; flex-direction:column; width:min(480px,94vw); height:100%; padding:14px; overflow:hidden; border-left:1px solid rgba(88,255,145,.3); background:linear-gradient(160deg,#151923 0%,#0b1017 100%); box-shadow:-18px 0 55px rgba(0,0,0,.55); animation:controls-drawer-in 190ms ease-out; }
+    .controls-drawer-top { display:flex; align-items:center; justify-content:space-between; gap:12px; flex:0 0 auto; padding:2px 2px 12px; color:#caffd9; font:800 11px/1 ui-monospace,monospace; letter-spacing:.13em; }
+    .controls-drawer-close { display:grid; place-items:center; width:36px; height:36px; border:1px solid rgba(255,255,255,.2); border-radius:11px; color:#fff; background:rgba(255,255,255,.08); font:400 26px/1 system-ui,sans-serif; cursor:pointer; }
+    .controls-drawer-close:hover { border-color:#8dffb1; background:rgba(88,255,145,.14); }
+    body.controls-drawer-open #panel-popout { display:none!important; }
+    body.controls-drawer-open #calibration-panel { display:block!important; position:relative!important; inset:auto!important; left:auto!important; bottom:auto!important; flex:1 1 auto; width:100%!important; max-width:none!important; max-height:none!important; min-height:0; margin:0; padding:12px 4px 18px!important; overflow-y:auto!important; overscroll-behavior:contain; border:0!important; border-radius:0!important; background:transparent!important; box-shadow:none!important; opacity:1!important; visibility:visible!important; pointer-events:auto!important; transform:none!important; backdrop-filter:none!important; -webkit-backdrop-filter:none!important; }
+    body.controls-drawer-open #panel-toggle { display:none!important; }
+    body.controls-drawer-open .panel-heading { padding-right:0!important; }
+    @keyframes controls-drawer-in { from { transform:translateX(24px); opacity:.7; } to { transform:translateX(0); opacity:1; } }
+    @media (prefers-reduced-motion:reduce) { .controls-drawer-sheet { animation:none; } }
+
 
 
           .panel-heading {
@@ -733,11 +747,50 @@
         if(controlsPopupChannel){try{controlsPopupChannel.close();}catch(_){}controlsPopupChannel=null;}
         controlsPopup=null;
       }
+      let controlsDrawer = null;
+      function closeControlsDrawer() {
+        if (!controlsDrawer) return;
+        const drawer = controlsDrawer;
+        controlsDrawer = null;
+        body.classList.remove("controls-drawer-open");
+        calibrationPanel.classList.remove("drawer-panel");
+        body.appendChild(calibrationPanel);
+        drawer.remove();
+      }
+      function openControlsDrawer() {
+        if (controlsDrawer) return;
+        const drawer = document.createElement("div");
+        drawer.id = "controls-fallback-drawer";
+        drawer.setAttribute("role", "dialog");
+        drawer.setAttribute("aria-modal", "true");
+        drawer.setAttribute("aria-label", "Solo Nug controls");
+        drawer.innerHTML = "<div class='controls-drawer-backdrop' data-close-drawer='true'></div><aside class='controls-drawer-sheet'><div class='controls-drawer-top'><span>SOLO NUG · CONTROLS</span><button type='button' class='controls-drawer-close' aria-label='Close controls' title='Close controls'>×</button></div></aside>";
+        const sheet = drawer.querySelector(".controls-drawer-sheet");
+        sheet.appendChild(calibrationPanel);
+        document.body.appendChild(drawer);
+        controlsDrawer = drawer;
+        body.classList.add("controls-drawer-open");
+        calibrationPanel.classList.add("drawer-panel");
+        const closeButton = drawer.querySelector(".controls-drawer-close");
+        closeButton.addEventListener("click", closeControlsDrawer);
+        drawer.addEventListener("click", function(event) {
+          if (event.target && event.target.dataset.closeDrawer === "true") closeControlsDrawer();
+        });
+        if (!window.__soloNugDrawerEscapeBound) {
+          window.__soloNugDrawerEscapeBound = true;
+          window.addEventListener("keydown", function(event) {
+            if (event.key === "Escape" && controlsDrawer) closeControlsDrawer();
+          });
+        }
+        publishControlState();
+        closeButton.focus();
+      }
+
       function openControlsPopup() {
         if(queryParams.get("obs")==="1")return;
         if(controlsPopup&&!controlsPopup.closed){controlsPopup.focus();publishControlState();return;}
         const pop=window.open("","SoloNugControls","width=420,height=780,resizable=yes,scrollbars=yes");
-        if(!pop){setStatus("Pop-up blocked · allow pop-ups for this site","warn");return;}
+        if(!pop){openControlsDrawer();return;}
         controlsPopup=pop;body.classList.add("controls-popup-open");
         const doc=pop.document;doc.open();
         doc.write("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Solo Nug Controls</title></head><body class='setup-mode panel-open'></body></html>");
