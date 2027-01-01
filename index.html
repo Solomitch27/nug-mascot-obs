@@ -406,42 +406,44 @@
 
       function drawPsychedelicHat(width, height) {
         if (!psychedelicHatImage || !psychedelicHatImage.complete ||
-            !psychedelicHatImage.naturalWidth) return;
+            !psychedelicHatImage.naturalWidth || !psychedelicHatImage.naturalHeight) return;
 
-        // The source mascot canvas is 1024 square. This size fills the existing
-        // cap area while keeping the new cap's crown and curved brim in scale.
-        const hatWidth = width * 0.60;
-        const hatHeight = height * 0.32;
+        // Preserve the isolated cap PNG's native proportions. Its wider,
+        // correctly fitted silhouette covers the previous cap without
+        // stretching the swirled crown or curved brim.
+        const hatWidth = width * 0.66;
+        const hatHeight = hatWidth *
+          (psychedelicHatImage.naturalHeight / psychedelicHatImage.naturalWidth);
         const hatX = (width - hatWidth) / 2;
-        const hatY = height * 0.055;
+        const hatY = -height * 0.035;
 
         mascotContext.save();
         mascotContext.globalCompositeOperation = "source-over";
-        mascotContext.globalAlpha = 0.985;
-        mascotContext.filter = "brightness(0.97) contrast(1.04) saturate(1.06)";
-        mascotContext.shadowColor = "rgba(12, 5, 25, 0.42)";
-        mascotContext.shadowBlur = width * 0.006;
-        mascotContext.shadowOffsetY = height * 0.003;
+        mascotContext.globalAlpha = 1;
+        mascotContext.filter = "brightness(0.985) contrast(1.035) saturate(1.045)";
+        mascotContext.shadowColor = "rgba(10, 4, 20, 0.34)";
+        mascotContext.shadowBlur = width * 0.008;
+        mascotContext.shadowOffsetY = height * 0.002;
         mascotContext.drawImage(psychedelicHatImage, hatX, hatY, hatWidth, hatHeight);
         mascotContext.restore();
 
-        // Repaint only the headphone band from the original art so it remains
-        // in front of the replacement cap, following the existing arch.
+        // Restore the original headphone arch from the base artwork so the
+        // replacement cap sits beneath it, not on top of the headband.
         mascotContext.save();
         mascotContext.globalCompositeOperation = "source-over";
         mascotContext.globalAlpha = 1;
         mascotContext.beginPath();
-        mascotContext.moveTo(width * 0.17, height * 0.18);
+        mascotContext.moveTo(width * 0.17, height * 0.19);
         mascotContext.bezierCurveTo(
-          width * 0.29, height * 0.035,
-          width * 0.71, height * 0.035,
-          width * 0.83, height * 0.18
+          width * 0.27, height * 0.045,
+          width * 0.73, height * 0.045,
+          width * 0.83, height * 0.19
         );
-        mascotContext.lineTo(width * 0.835, height * 0.205);
+        mascotContext.lineTo(width * 0.84, height * 0.225);
         mascotContext.bezierCurveTo(
-          width * 0.70, height * 0.105,
-          width * 0.30, height * 0.105,
-          width * 0.165, height * 0.205
+          width * 0.73, height * 0.115,
+          width * 0.27, height * 0.115,
+          width * 0.16, height * 0.225
         );
         mascotContext.closePath();
         mascotContext.clip();
