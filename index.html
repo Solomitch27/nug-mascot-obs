@@ -495,6 +495,7 @@
       let targetFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
       let THREE = null, renderer = null, scene = null, camera3D = null, headMesh = null, headTexture = null;
       let compositeCanvas = null, compositeContext = null;
+      let featureCanvas = null, featureContext = null;
 
       const targetPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
       const currentPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
@@ -1352,20 +1353,22 @@
         const w = compositeCanvas.width, h = compositeCanvas.height;
         const open = clamp(Math.max(currentFaceMetrics.mouthOpen, smoothedVoice * 0.42), 0, 1);
         const zoom = clamp(0.92 + (settings.mouthZoom - 0.65) * 0.145, 0.92, 1.55);
-        const widthScale = clamp(currentFaceMetrics.mouthWidth, 0.72, 1.42);
-        const laughScale = settings.mouthStyle === "laugh" ? 1.16 : 1;
-        const halfW = (w * MOUTH_WIDTH / 100 * zoom * widthScale * laughScale) / 2;
+        // X, Y and Zoom are the only controls that position and scale the lips.
+        const halfW = (w * MOUTH_WIDTH / 100 * zoom) / 2;
         const lipH = h * MOUTH_HEIGHT / 100 * 0.5 * zoom;
         const smile = clamp(currentFaceMetrics.smile, -1, 1);
-        const openGap = lipH * (settings.mouthStyle === "laugh" ? 1.55 : 1.32) * open;
+        // Keep a fine opaque seam at rest; openGap expands only with live mouth movement.
+        const openGap = 2.4 + lipH * 1.42 * open;
+        const cx = w * settings.mouthX / 100;
+        const cy = h * settings.mouthY / 100;
         return {
-          w:w, h:h, cx:w * settings.mouthX / 100, cy:h * settings.mouthY / 100,
-          halfW:halfW, lipH:lipH, open:open, openGap:openGap,
-          smile:smile, cornerY:h * settings.mouthY / 100 + smile * lipH * 0.14
+          w:w, h:h, cx:cx, cy:cy, halfW:halfW, lipH:lipH,
+          open:open, openGap:openGap, smile:smile,
+          cornerY:cy - smile * lipH * 0.15
         };
       }
 
-      function traceUpperLipOuter(context, g) {
+            function traceUpperLipOuter(context, g) {
         const left = g.cx - g.halfW, right = g.cx + g.halfW;
         context.moveTo(left, g.cornerY);
         // The two upper peaks and center notch create the Cupid's bow.
@@ -1403,30 +1406,24 @@
         context.closePath();
       }
 
-      function eraseMouthBackdrop(context, g) {
-        // This sharp, exact silhouette is covered by the lip pass below.
-        context.save();
-        context.globalCompositeOperation = "destination-out";
-        context.globalAlpha = 1;
-        traceLipSilhouette(context, g);
-        context.fill();
-        context.restore();
-      }
+      // Mouth rendering lives entirely on featureCanvas; no base pixels are erased.
 
-      function traceMouthInterior(context, g) {
+            function traceMouthInterior(context, g) {
         const left = g.cx - g.halfW, right = g.cx + g.halfW;
-        const upperY = g.cy - g.openGap * 0.5 - g.smile * g.lipH * 0.045;
-        const lowerY = g.cy + g.openGap * 0.5 - g.smile * g.lipH * 0.015;
+        const centerGap = Math.max(2.4, g.openGap);
+        const edgeGap = Math.max(1.2, centerGap * 0.32);
+        const upperY = g.cy - centerGap * 0.5;
+        const lowerY = g.cy + centerGap * 0.5;
         context.beginPath();
         context.moveTo(left, g.cornerY);
-        context.bezierCurveTo(g.cx - g.halfW * 0.50, g.cornerY - g.lipH * 0.12, g.cx - g.halfW * 0.22, upperY + g.lipH * 0.10, g.cx, upperY);
-        context.bezierCurveTo(g.cx + g.halfW * 0.22, upperY + g.lipH * 0.10, g.cx + g.halfW * 0.50, g.cornerY - g.lipH * 0.12, right, g.cornerY);
-        context.bezierCurveTo(g.cx + g.halfW * 0.48, g.cornerY + g.lipH * 0.10, g.cx + g.halfW * 0.20, lowerY - g.lipH * 0.08, g.cx, lowerY);
-        context.bezierCurveTo(g.cx - g.halfW * 0.20, lowerY - g.lipH * 0.08, g.cx - g.halfW * 0.48, g.cornerY + g.lipH * 0.10, left, g.cornerY);
+        context.bezierCurveTo(g.cx - g.halfW * 0.50, g.cornerY - edgeGap, g.cx - g.halfW * 0.22, upperY + edgeGap * 0.42, g.cx, upperY);
+        context.bezierCurveTo(g.cx + g.halfW * 0.22, upperY + edgeGap * 0.42, g.cx + g.halfW * 0.50, g.cornerY - edgeGap, right, g.cornerY);
+        context.bezierCurveTo(g.cx + g.halfW * 0.50, g.cornerY + edgeGap, g.cx + g.halfW * 0.22, lowerY - edgeGap * 0.42, g.cx, lowerY);
+        context.bezierCurveTo(g.cx - g.halfW * 0.22, lowerY - edgeGap * 0.42, g.cx - g.halfW * 0.50, g.cornerY + edgeGap, left, g.cornerY);
         context.closePath();
       }
 
-      function drawMouthTeeth(context, g, variant, now) {
+            function drawMouthTeeth(context, g, variant, now) {
         if (g.open < 0.16 || g.openGap < 7) return;
         const toothY = g.cy - g.openGap * 0.48 + 2;
         const toothH = Math.max(2, Math.min(g.lipH * 0.48, g.openGap * 0.47));
@@ -1505,41 +1502,75 @@
       function drawExpressiveLips(context, g, now, variant, palette) {
         const left = g.cx - g.halfW, right = g.cx + g.halfW;
         context.save();
-        if (g.openGap > 2.5) {
-          traceMouthInterior(context, g);
-          const cavity = context.createLinearGradient(g.cx, g.cy - g.openGap * 0.55, g.cx, g.cy + g.openGap * 0.55);
-          cavity.addColorStop(0, "#160713"); cavity.addColorStop(0.48, "#030207"); cavity.addColorStop(1, "#260b1e");
-          context.fillStyle = cavity; context.fill();
-          context.save(); traceMouthInterior(context, g); context.clip();
-          drawMouthTeeth(context, g, variant, now);
-          drawMouthTongue(context, g);
-          context.restore();
-        }
 
-        context.beginPath(); context.moveTo(left, g.cornerY);
-        traceUpperLipOuter(context, g); traceUpperLipInner(context, g); context.closePath();
+        // A fully opaque fill inside the lip silhouette masks the original
+        // artwork's old blurred mouth spot without editing the source PNG.
+        traceLipSilhouette(context, g);
+        context.fillStyle = palette.deep;
+        context.fill();
+
+        // At rest this is a fine curved seam; talking expands the same cavity.
+        traceMouthInterior(context, g);
+        const cavity = context.createLinearGradient(g.cx, g.cy - g.openGap * 0.55, g.cx, g.cy + g.openGap * 0.55);
+        cavity.addColorStop(0, "#160713");
+        cavity.addColorStop(0.48, "#030207");
+        cavity.addColorStop(1, "#260b1e");
+        context.fillStyle = cavity;
+        context.fill();
+        context.save();
+        traceMouthInterior(context, g);
+        context.clip();
+        drawMouthTeeth(context, g, variant, now);
+        drawMouthTongue(context, g);
+        context.restore();
+
+        // Upper lip with a clearly defined Cupid's bow.
+        context.beginPath();
+        context.moveTo(left, g.cornerY);
+        traceUpperLipOuter(context, g);
+        traceUpperLipInner(context, g);
+        context.closePath();
         const upper = context.createLinearGradient(g.cx, g.cy - g.lipH, g.cx, g.cy + 3);
-        upper.addColorStop(0, palette.highlight); upper.addColorStop(0.36, palette.upper); upper.addColorStop(1, palette.deep);
-        context.fillStyle = upper; context.fill();
+        upper.addColorStop(0, palette.highlight);
+        upper.addColorStop(0.36, palette.upper);
+        upper.addColorStop(1, palette.deep);
+        context.fillStyle = upper;
+        context.fill();
 
-        context.beginPath(); context.moveTo(left, g.cornerY);
+        // Fuller lower lip with natural shading and a subtle central highlight.
+        context.beginPath();
+        context.moveTo(left, g.cornerY);
         traceLowerLipInner(context, g);
         context.bezierCurveTo(g.cx + g.halfW * 0.66, g.cy + g.lipH * 0.24, g.cx + g.halfW * 0.34, g.cy + g.lipH * 1.08, g.cx, g.cy + g.lipH * 0.96);
         context.bezierCurveTo(g.cx - g.halfW * 0.34, g.cy + g.lipH * 1.08, g.cx - g.halfW * 0.66, g.cy + g.lipH * 0.24, left, g.cornerY);
         context.closePath();
         const lower = context.createLinearGradient(g.cx, g.cy, g.cx, g.cy + g.lipH);
-        lower.addColorStop(0, palette.deep); lower.addColorStop(0.38, palette.lower);
-        lower.addColorStop(0.72, palette.highlight); lower.addColorStop(1, palette.deep);
-        context.fillStyle = lower; context.fill();
+        lower.addColorStop(0, palette.deep);
+        lower.addColorStop(0.38, palette.lower);
+        lower.addColorStop(0.72, palette.highlight);
+        lower.addColorStop(1, palette.deep);
+        context.fillStyle = lower;
+        context.fill();
 
-        context.beginPath(); context.moveTo(left, g.cornerY);
-        traceUpperLipOuter(context, g); traceLowerLipOuter(context, g); context.closePath();
-        context.strokeStyle = palette.outline; context.lineWidth = Math.max(2, g.w * 0.0023); context.stroke();
+        // Crisp outer contour and expressive inner seam.
+        context.beginPath();
+        context.moveTo(left, g.cornerY);
+        traceUpperLipOuter(context, g);
+        traceLowerLipOuter(context, g);
+        context.closePath();
+        context.strokeStyle = palette.outline;
+        context.lineWidth = Math.max(2, g.w * 0.0023);
+        context.stroke();
 
-        context.beginPath(); context.moveTo(left, g.cornerY); traceUpperLipInner(context, g);
-        context.strokeStyle = "rgba(65,12,37,0.88)"; context.lineWidth = Math.max(2.2, g.w * 0.0028);
-        context.lineCap = "round"; context.stroke();
+        context.beginPath();
+        context.moveTo(left, g.cornerY);
+        traceUpperLipInner(context, g);
+        context.strokeStyle = "rgba(65,12,37,0.88)";
+        context.lineWidth = Math.max(2.2, g.w * 0.0028);
+        context.lineCap = "round";
+        context.stroke();
 
+        // Cupid's-bow sheen, lower-lip highlight and small corner creases.
         context.strokeStyle = "rgba(255,220,225,0.72)";
         context.lineWidth = Math.max(1.5, g.w * 0.0017);
         context.beginPath();
@@ -1555,7 +1586,8 @@
         context.quadraticCurveTo(g.cx, g.cy + g.lipH * 0.76, g.cx + g.halfW * 0.36, g.cy + g.lipH * 0.57);
         context.stroke();
 
-        context.strokeStyle = palette.crease; context.lineWidth = Math.max(1.5, g.w * 0.0018);
+        context.strokeStyle = palette.crease;
+        context.lineWidth = Math.max(1.5, g.w * 0.0018);
         context.beginPath();
         context.moveTo(left + g.halfW * 0.015, g.cornerY - g.lipH * 0.08);
         context.quadraticCurveTo(left + g.halfW * 0.08, g.cornerY + g.lipH * 0.07, left + g.halfW * 0.16, g.cornerY + g.lipH * 0.04);
@@ -1565,7 +1597,7 @@
         context.restore();
       }
 
-      const MOUTH_PALETTES = {
+            const MOUTH_PALETTES = {
         clean:{ highlight:"#f7b0be", upper:"#d95d83", lower:"#b83a67", deep:"#812744", outline:"#68203c", crease:"rgba(69,12,38,0.85)" },
         grillz:{ highlight:"#ffc0cd", upper:"#df668d", lower:"#c04470", deep:"#8a294c", outline:"#64203b", crease:"rgba(69,12,38,0.88)" },
         smoke:{ highlight:"#d6a6d6", upper:"#a55a94", lower:"#824078", deep:"#4e244e", outline:"#391a3e", crease:"rgba(39,12,43,0.88)" },
@@ -1771,26 +1803,34 @@
       }
 
       function updateCompositeTexture(now) {
-        if (!compositeCanvas || !compositeContext || !mascotImage ||
-            !mascotImage.complete || !mascotImage.naturalWidth) return;
+        if (!compositeCanvas || !compositeContext || !featureCanvas || !featureContext ||
+            !mascotImage || !mascotImage.complete || !mascotImage.naturalWidth) return;
         const w = compositeCanvas.width, h = compositeCanvas.height;
         const frameTime = Number.isFinite(now) ? now : performance.now();
+
+        // Clear and redraw only face vectors on a transparent overlay every frame.
+        featureContext.save();
+        featureContext.globalCompositeOperation = "source-over";
+        featureContext.globalAlpha = 1;
+        featureContext.clearRect(0, 0, w, h);
+        const mouthGeometry = getMouthGeometry(frameTime);
+        drawCartoonMouth(featureContext, frameTime, mouthGeometry);
+        drawCartoonEyes(featureContext, frameTime);
+        featureContext.restore();
+
+        // The original full-resolution artwork and hat stay on their own base layer.
         compositeContext.save();
         compositeContext.globalCompositeOperation = "source-over";
         compositeContext.globalAlpha = 1;
         compositeContext.clearRect(0, 0, w, h);
         compositeContext.drawImage(mascotCanvas, 0, 0, w, h);
-        const mouthGeometry = getMouthGeometry(frameTime);
-        eraseMouthBackdrop(compositeContext, mouthGeometry);
         drawOutfitAccessories(compositeContext, frameTime);
-        // All visible facial expressions are canvas vector graphics, never video frames.
-        drawCartoonMouth(compositeContext, frameTime, mouthGeometry);
-        drawCartoonEyes(compositeContext, frameTime);
+        compositeContext.drawImage(featureCanvas, 0, 0, w, h);
         compositeContext.restore();
         if (headTexture) headTexture.needsUpdate = true;
       }
 
-      async function initializeThreeD() {
+            async function initializeThreeD() {
         setStatus("Loading curved 3D mascot…","");
         THREE=await import(THREE_CDN);
         const canvas=document.getElementById("three-canvas");
@@ -1803,10 +1843,12 @@
         scene.add(new THREE.AmbientLight(0xffffff,2.1));
         compositeCanvas=document.createElement("canvas"); compositeCanvas.width=1024; compositeCanvas.height=1024;
         compositeContext=compositeCanvas.getContext("2d",{alpha:true});
+        featureCanvas=document.createElement("canvas"); featureCanvas.width=1024; featureCanvas.height=1024;
+        featureContext=featureCanvas.getContext("2d",{alpha:true});
         headTexture=new THREE.CanvasTexture(compositeCanvas); headTexture.colorSpace=THREE.SRGBColorSpace;
-        const geometry=new THREE.PlaneGeometry(2.35,2.35,72,72),p=geometry.attributes.position;
-        for(let i=0;i<p.count;i++){const x=p.getX(i)/1.175,y=p.getY(i)/1.175;const r=Math.min(.98,x*x*.42+y*y*.16);p.setZ(i,.48*(1-Math.sqrt(Math.max(.02,1-r))));}
-        geometry.computeVertexNormals();
+        const geometry=new THREE.PlaneGeometry(2.35,2.35,1,1);
+
+              geometry.computeVertexNormals();
         const material=new THREE.MeshStandardMaterial({map:headTexture,transparent:true,roughness:.88,metalness:.02,side:THREE.DoubleSide});
         headMesh=new THREE.Mesh(geometry,material);scene.add(headMesh); updateCompositeTexture();
         setStatus("Curved 3D head ready · starting camera","good");
