@@ -48,16 +48,19 @@
        are combined in an offscreen texture before being sent to Three.js. */
     #three-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; background:transparent; pointer-events:none; }
 
-    #camera-source {
-      position: fixed;
-      left: -4px;
-      top: -4px;
-      width: 2px;
-      height: 2px;
-      opacity: 0;
-      pointer-events: none;
-      object-fit: cover;
+    #camera-source { display:none; }
+    body.show-debug-cam #camera-source {
+      display:block; position:fixed; z-index:30; top:12px; right:12px; left:auto;
+      width:min(260px,34vw); height:auto; aspect-ratio:16/9; object-fit:cover;
+      opacity:.92; border:1px solid rgba(167,139,250,.8); border-radius:12px;
+      box-shadow:0 8px 28px rgba(0,0,0,.5); pointer-events:none;
     }
+    .control select {
+      grid-column:1/-1; width:100%; min-height:30px; border:1px solid rgba(255,255,255,.16);
+      border-radius:8px; padding:5px 8px; color:var(--text); background:#171923; font:inherit; font-size:12px;
+    }
+    .toggle-control { display:flex; align-items:center; gap:9px; min-height:28px; color:#e9e5f1; font-size:12px; font-weight:600; }
+    .toggle-control input { accent-color:var(--accent); width:15px; height:15px; margin:0; }
 
     #calibration-panel {
       position: fixed;
@@ -201,6 +204,30 @@
         <input id="mouth-tracking-sensitivity" type="range" min="0.25" max="2" step="0.05" value="1" />
       </div>
       <div class="control">
+        <label for="eye-style">Eye Style</label>
+        <select id="eye-style">
+          <option value="none">None (Sunglasses Only)</option>
+          <option value="googly">Silly Googly Eyes</option>
+          <option value="bloodshot">Chill Bloodshot Eyes</option>
+          <option value="visor">Neon Visor Glow</option>
+        </select>
+      </div>
+      <div class="control">
+        <label for="eye-x">Eye X</label>
+        <output id="eye-x-value" for="eye-x">50.6%</output>
+        <input id="eye-x" type="range" min="40" max="61" step="0.1" value="50.6" />
+      </div>
+      <div class="control">
+        <label for="eye-y">Eye Y</label>
+        <output id="eye-y-value" for="eye-y">43.5%</output>
+        <input id="eye-y" type="range" min="35" max="53" step="0.1" value="43.5" />
+      </div>
+      <div class="control">
+        <label for="eye-size">Eye Size</label>
+        <output id="eye-size-value" for="eye-size">1.00×</output>
+        <input id="eye-size" type="range" min="0.5" max="1.8" step="0.05" value="1" />
+      </div>
+      <div class="control">
         <label for="head-sensitivity">Head Tracking Sensitivity</label>
         <output id="head-sensitivity-value" for="head-sensitivity">1.00×</output>
         <input id="head-sensitivity" type="range" min="0.35" max="2" step="0.05" value="1" />
@@ -217,7 +244,8 @@
       </div>
     </div>
     <div class="panel-footer">
-      <span>Hover to show · ?setup=1 pins this panel · settings save automatically</span>
+      <label class="toggle-control" for="show-debug-cam"><input id="show-debug-cam" type="checkbox" /><span>Show Debug Cam</span></label>
+      <span>Webcam hidden by default · settings save automatically</span>
       <div style="display:flex;gap:8px;align-items:center"><button id="copy-obs-link" type="button">Copy OBS Link</button><button id="reset-settings" type="button">Reset</button></div>
     </div>
   </section>
@@ -238,6 +266,11 @@
         mouthY: 61.5,
         mouthZoom: 1,
         mouthTrackingSensitivity: 1,
+        eyeStyle: "none",
+        eyeX: 50.6,
+        eyeY: 43.5,
+        eyeSize: 1,
+        showDebugCam: false,
         headSensitivity: 1,
         smoothing: 0.78,
         micBounce: 1.1
@@ -246,7 +279,6 @@
       // is intentionally removed from all drawing and crop geometry.
       const MOUTH_WIDTH = 12.3;
       const MOUTH_HEIGHT = 5.75;
-      const MOUTH_CROP_ASPECT = MOUTH_WIDTH / MOUTH_HEIGHT;
       const FACE_LOST_DELAY = 500;
       const THREE_CDN = "https://esm.sh/three@0.160.0";
       const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm";
@@ -258,14 +290,9 @@
       mascotCanvas.width = 1024;
       mascotCanvas.height = 1024;
       const mascotContext = mascotCanvas.getContext("2d", { alpha: true });
-      const mouthCanvas = document.createElement("canvas");
-      mouthCanvas.width = 1024;
-      mouthCanvas.height = Math.round(1024 / MOUTH_CROP_ASPECT);
-      const mouthContext = mouthCanvas.getContext("2d", { alpha: true });
-      const mouthLayerCanvas = document.createElement("canvas");
-      mouthLayerCanvas.width = 1024;
-      mouthLayerCanvas.height = 1024;
-      const mouthLayerContext = mouthLayerCanvas.getContext("2d", { alpha: true });
+      const webcam = document.getElementById("camera-source");
+      const debugCamToggle = document.getElementById("show-debug-cam");
+      const neutralFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
       const webcam = document.getElementById("camera-source");
       const status = document.getElementById("status");
       const setupMode = new URLSearchParams(window.location.search).get("setup") === "1";
@@ -275,6 +302,10 @@
         mouthY: document.getElementById("mouth-y"),
         mouthZoom: document.getElementById("mouth-zoom"),
         mouthTrackingSensitivity: document.getElementById("mouth-tracking-sensitivity"),
+        eyeStyle: document.getElementById("eye-style"),
+        eyeX: document.getElementById("eye-x"),
+        eyeY: document.getElementById("eye-y"),
+        eyeSize: document.getElementById("eye-size"),
         headSensitivity: document.getElementById("head-sensitivity"),
         smoothing: document.getElementById("smoothing"),
         micBounce: document.getElementById("mic-bounce")
@@ -284,6 +315,9 @@
         mouthY: document.getElementById("mouth-y-value"),
         mouthZoom: document.getElementById("mouth-zoom-value"),
         mouthTrackingSensitivity: document.getElementById("mouth-tracking-sensitivity-value"),
+        eyeX: document.getElementById("eye-x-value"),
+        eyeY: document.getElementById("eye-y-value"),
+        eyeSize: document.getElementById("eye-size-value"),
         headSensitivity: document.getElementById("head-sensitivity-value"),
         smoothing: document.getElementById("smoothing-value"),
         micBounce: document.getElementById("mic-bounce-value")
@@ -304,10 +338,11 @@
       let faceDetected = false;
       let trackerReady = false;
       let trackerFailureShown = false;
-      let lastFaceSeenAt = 0, faceVisible = false, webcamOpacity = 0, closedMouthOpacity = 1;
+      let lastFaceSeenAt = 0;
+      let currentFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
+      let targetFaceMetrics = { mouthOpen:0, mouthWidth:1, smile:0, gazeX:0, gazeY:0, blink:0 };
       let THREE = null, renderer = null, scene = null, camera3D = null, headMesh = null, headTexture = null;
       let compositeCanvas = null, compositeContext = null;
-      let filteredMouthCenterX = null, filteredMouthCenterY = null;
 
       const targetPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
       const currentPose = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0 };
@@ -339,6 +374,11 @@
             (Number.isFinite(saved.zoom) ? saved.zoom : DEFAULTS.mouthZoom), 0.65, 5.0);
           settings.mouthTrackingSensitivity = clamp(Number.isFinite(saved.mouthTrackingSensitivity) ?
             saved.mouthTrackingSensitivity : DEFAULTS.mouthTrackingSensitivity, 0.25, 2);
+          settings.eyeStyle = ["none","googly","bloodshot","visor"].includes(saved.eyeStyle) ? saved.eyeStyle : DEFAULTS.eyeStyle;
+          settings.eyeX = clamp(Number.isFinite(saved.eyeX) ? saved.eyeX : DEFAULTS.eyeX, 40, 61);
+          settings.eyeY = clamp(Number.isFinite(saved.eyeY) ? saved.eyeY : DEFAULTS.eyeY, 35, 53);
+          settings.eyeSize = clamp(Number.isFinite(saved.eyeSize) ? saved.eyeSize : DEFAULTS.eyeSize, 0.5, 1.8);
+          settings.showDebugCam = saved.showDebugCam === true;
           settings.headSensitivity = clamp(Number.isFinite(saved.headSensitivity) ?
             saved.headSensitivity : DEFAULTS.headSensitivity, 0.35, 2);
           settings.smoothing = clamp(Number.isFinite(saved.smoothing) ?
@@ -366,6 +406,11 @@
         outputs.mouthY.textContent = settings.mouthY.toFixed(1) + "%";
         outputs.mouthZoom.textContent = settings.mouthZoom.toFixed(2) + "×";
         outputs.mouthTrackingSensitivity.textContent = settings.mouthTrackingSensitivity.toFixed(2) + "×";
+        outputs.eyeX.textContent = settings.eyeX.toFixed(1) + "%";
+        outputs.eyeY.textContent = settings.eyeY.toFixed(1) + "%";
+        outputs.eyeSize.textContent = settings.eyeSize.toFixed(2) + "×";
+        debugCamToggle.checked = settings.showDebugCam;
+        body.classList.toggle("show-debug-cam", settings.showDebugCam);
         outputs.headSensitivity.textContent = settings.headSensitivity.toFixed(2) + "×";
         outputs.smoothing.textContent = settings.smoothing.toFixed(2);
         outputs.micBounce.textContent = settings.micBounce.toFixed(2) + "×";
@@ -381,26 +426,6 @@
         context.beginPath();
         context.ellipse(0, 0, 1, 1, 0, 0, Math.PI * 2);
         context.fill();
-        context.restore();
-      }
-
-      function paintSoftMouthMask(context, centerX, centerY, radiusX, radiusY, canvasWidth, canvasHeight) {
-        context.save();
-        context.translate(centerX, centerY);
-        context.scale(radiusX, radiusY);
-        const gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
-        gradient.addColorStop(0, "rgba(0,0,0,1)");
-        gradient.addColorStop(0.78, "rgba(0,0,0,0.96)");
-        gradient.addColorStop(1, "rgba(0,0,0,0)");
-        context.fillStyle = gradient;
-        // Apply transparent mask pixels across the entire layer, not only
-        // inside the ellipse's path bounds.
-        context.fillRect(
-          -centerX / radiusX,
-          -centerY / radiusY,
-          canvasWidth / radiusX,
-          canvasHeight / radiusY
-        );
         context.restore();
       }
 
@@ -492,19 +517,25 @@
       }
 
       function updateSetting(key, value) {
-        settings[key] = Number(value);
+        settings[key] = key === "eyeStyle" ? value : Number(value);
         saveSettings();
         applyMouthLayout();
       }
 
       Object.keys(controls).forEach(function (key) {
-        controls[key].addEventListener("input", function (event) {
-          updateSetting(key, event.target.value);
-        });
+        const control = controls[key];
+        const eventName = control.tagName === "SELECT" ? "change" : "input";
+        control.addEventListener(eventName, function (event) { updateSetting(key, event.target.value); });
+      });
+
+      debugCamToggle.addEventListener("change", function () {
+        settings.showDebugCam = debugCamToggle.checked;
+        body.classList.toggle("show-debug-cam", settings.showDebugCam);
+        saveSettings();
       });
 
       document.getElementById("reset-settings").addEventListener("click", function () {
-        settings = Object.assign({}, DEFAULTS); saveSettings(); applyMouthLayout();
+        settings = Object.assign({}, DEFAULTS); saveSettings(); syncControls(); applyMouthLayout();
       });
       document.getElementById("copy-obs-link").addEventListener("click", async function () {
         const url = new URL(window.location.href); url.search = ""; url.hash = "";
