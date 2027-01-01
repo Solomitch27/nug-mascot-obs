@@ -68,6 +68,12 @@
     .outfit-button:hover { background:rgba(25,70,59,.9); border-color:rgba(85,255,149,.65); transform:translateY(-1px); }
     .outfit-button[aria-pressed="true"] { background:rgba(30,105,69,.42); border-color:#54f58b; box-shadow:inset 0 0 0 1px rgba(84,245,139,.18); }
     .outfit-button span { display:block; margin-bottom:3px; font-size:17px; }
+    .style-picker-control { min-width:0; }
+    .style-buttons { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+    .style-button { min-height:38px; padding:8px 7px; line-height:1.2; }
+    .style-button[aria-pressed="true"] { background:rgba(30,105,69,.42); border-color:#54f58b; box-shadow:inset 0 0 0 1px rgba(84,245,139,.18); }
+    .style-button:focus-visible { outline:2px solid #b9ffd0; outline-offset:2px; }
+    .style-buttons .style-button:last-child:nth-child(odd) { grid-column:1 / -1; }
     .outfit-tools { display:grid; grid-template-columns:1fr 1fr; gap:10px 14px; margin-top:10px; }
     .outfit-tools .control { min-width:0; }
     .outfit-tools input[type="text"], .outfit-tools input[type="number"] { grid-column:1/-1; width:100%; min-height:30px; border:1px solid rgba(255,255,255,.16); border-radius:8px; padding:5px 8px; color:var(--text); background:#171923; font:inherit; font-size:12px; }
@@ -329,24 +335,24 @@
         </label>
         <span id="outfit-bridge-status">Local outfit controls ready · awaiting a CJO relay.</span>
       </div>
-      <div class="control">
-        <label for="eye-style">Eye Style</label>
-        <select id="eye-style">
-          <option value="none">None (Sunglasses Only)</option>
-          <option value="googly">Silly Googly Eyes</option>
-          <option value="bloodshot">Chill Bloodshot Eyes</option>
-          <option value="visor">Neon Visor Glow</option>
-        </select>
+      <div class="control style-picker-control">
+        <label id="eye-style-label">Eye Style</label>
+        <div class="outfit-buttons style-buttons" role="group" aria-labelledby="eye-style-label">
+          <button class="outfit-button style-button" type="button" data-style-key="eyeStyle" data-style-value="none" aria-pressed="false">None</button>
+          <button class="outfit-button style-button" type="button" data-style-key="eyeStyle" data-style-value="bloodshot" aria-pressed="false">Chill Bloodshot</button>
+          <button class="outfit-button style-button" type="button" data-style-key="eyeStyle" data-style-value="googly" aria-pressed="false">Silly Googly</button>
+          <button class="outfit-button style-button" type="button" data-style-key="eyeStyle" data-style-value="visor" aria-pressed="false">Neon Visor</button>
+        </div>
       </div>
-      <div class="control">
-        <label for="mouth-style">Mouth Style</label>
-        <select id="mouth-style">
-          <option value="clean">Clean Default</option>
-          <option value="grillz">Gold &amp; Diamond Grillz</option>
-          <option value="smoke">Smoke Puff (Joint)</option>
-          <option value="buckteeth">Goofy Buckteeth</option>
-          <option value="laugh">Big Cartoon Laugh</option>
-        </select>
+      <div class="control style-picker-control">
+        <label id="mouth-style-label">Mouth Style</label>
+        <div class="outfit-buttons style-buttons" role="group" aria-labelledby="mouth-style-label">
+          <button class="outfit-button style-button" type="button" data-style-key="mouthStyle" data-style-value="clean" aria-pressed="false">Clean Default</button>
+          <button class="outfit-button style-button" type="button" data-style-key="mouthStyle" data-style-value="grillz" aria-pressed="false">Gold Grillz</button>
+          <button class="outfit-button style-button" type="button" data-style-key="mouthStyle" data-style-value="smoke" aria-pressed="false">Smoke Puff</button>
+          <button class="outfit-button style-button" type="button" data-style-key="mouthStyle" data-style-value="buckteeth" aria-pressed="false">Buckteeth</button>
+          <button class="outfit-button style-button" type="button" data-style-key="mouthStyle" data-style-value="laugh" aria-pressed="false">Big Laugh</button>
+        </div>
       </div>
       <div class="control">
         <label for="eye-x">Eye X</label>
@@ -483,8 +489,6 @@
         mouthZoom: document.getElementById("mouth-zoom"),
         mouthTrackingSensitivity: document.getElementById("mouth-tracking-sensitivity"),
         eyeTrackingSensitivity: document.getElementById("eye-tracking-sensitivity"),
-        mouthStyle: document.getElementById("mouth-style"),
-        eyeStyle: document.getElementById("eye-style"),
         eyeX: document.getElementById("eye-x"),
         eyeY: document.getElementById("eye-y"),
         eyeSize: document.getElementById("eye-size"),
@@ -492,6 +496,7 @@
         smoothing: document.getElementById("smoothing"),
         micBounce: document.getElementById("mic-bounce")
       };
+      const styleButtons = Array.from(document.querySelectorAll("[data-style-key][data-style-value]"));
       const outputs = {
         mouthX: document.getElementById("mouth-x-value"),
         mouthY: document.getElementById("mouth-y-value"),
@@ -651,8 +656,17 @@
         outfitResetOutput.textContent = settings.outfitAutoReset === 0 ? "Permanent" : settings.outfitAutoReset + "s";
         kickChannelInput.value = settings.kickChannel;
         liveBridgeToggle.checked = settings.liveBridgeConnected;
-        outfitButtons.forEach(function (button) {
+        styleButtons.forEach(function (button) {
+        button.addEventListener("click", function () {
+          updateSetting(button.dataset.styleKey, button.dataset.styleValue);
+        });
+      });
+
+      outfitButtons.forEach(function (button) {
           button.setAttribute("aria-pressed", String(button.dataset.outfit === activeOutfit));
+        });
+        styleButtons.forEach(function (button) {
+          button.setAttribute("aria-pressed", String(button.dataset.styleValue === settings[button.dataset.styleKey]));
         });
         outputs.headSensitivity.textContent = settings.headSensitivity.toFixed(2) + "×";
         outputs.smoothing.textContent = settings.smoothing.toFixed(2);
@@ -679,9 +693,12 @@
         if(!doc || !msg || msg.type!=="state" || !msg.settings) return;
         const v=msg.settings;
         const map={"mouth-x":"mouthX","mouth-y":"mouthY","mouth-zoom":"mouthZoom","mouth-tracking-sensitivity":"mouthTrackingSensitivity","eye-tracking-sensitivity":"eyeTrackingSensitivity",
-          "mouth-style":"mouthStyle","eye-style":"eyeStyle","eye-x":"eyeX","eye-y":"eyeY","eye-size":"eyeSize",
+          "eye-x":"eyeX","eye-y":"eyeY","eye-size":"eyeSize",
           "head-sensitivity":"headSensitivity","smoothing":"smoothing","mic-bounce":"micBounce",
           "outfit-auto-reset":"outfitAutoReset","kick-channel":"kickChannel","connect-live-bridge":"liveBridgeConnected","show-debug-cam":"showDebugCam"};
+        panel.querySelectorAll("[data-style-key][data-style-value]").forEach(function(button){
+          button.setAttribute("aria-pressed",String(button.dataset.styleValue===v[button.dataset.styleKey]));
+        });
         Object.keys(map).forEach(function(id){
           const el=doc.getElementById(id),key=map[id]; if(!el || !(key in v)) return;
           if(el.type==="checkbox") el.checked=!!v[key]; else el.value=String(v[key]);
@@ -855,6 +872,8 @@
         });
         panel.addEventListener("change",function(e){const el=e.target;if(el&&map[el.id])sendValue(el);});
         panel.addEventListener("click",function(e){
+          const style=e.target.closest?e.target.closest("[data-style-key][data-style-value]"):null;
+          if(style){send("setting",{key:style.dataset.styleKey,value:style.dataset.styleValue});return;}
           const outfit=e.target.closest?e.target.closest("[data-outfit]"):null;
           if(outfit){send("outfit",{presetKey:outfit.dataset.outfit});return;}
           const btn=e.target.closest?e.target.closest("button"):null;if(!btn)return;
